@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     ollama_embed_model: str = "embeddinggemma-2"
     embed_dimensions: int = 768
     embed_multimodal: bool = True
-    ollama_chat_model: str = "gemma3:4b"
+    ollama_chat_model: str = "qwen3.5:4b"
 
     # Optional voice-note transcription (faster-whisper)
     enable_whisper: bool = False

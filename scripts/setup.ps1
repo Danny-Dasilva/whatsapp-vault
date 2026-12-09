@@ -136,7 +136,7 @@ Write-Host "[ok] Docker Desktop is running." -ForegroundColor Green
 $composeFiles = @("-f", "docker-compose.yml")
 if ((Get-Command "nvidia-smi" -ErrorAction SilentlyContinue) -and (Invoke-Quiet -FilePath "nvidia-smi")) {
     $composeFiles += @("-f", "docker-compose.gpu.yml")
-    Write-Host "[ok] NVIDIA GPU detected - enabling GPU acceleration for EmbeddingGemma 2 & Gemma 3." -ForegroundColor Green
+    Write-Host "[ok] NVIDIA GPU detected - enabling GPU acceleration for EmbeddingGemma 2 & Qwen3.5 4B." -ForegroundColor Green
 } else {
     Write-Host "[i] Running Ollama on CPU (EmbeddingGemma 2 runs smoothly on CPU too)." -ForegroundColor Yellow
 }

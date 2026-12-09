@@ -4,7 +4,7 @@ Self-hosted, local-first, AI-searchable WhatsApp archive that runs on your Windo
 
 ## Features
 
-- **100% Dockerized** — PostgreSQL (`pgvector`), Ollama (`embeddinggemma-2` + `gemma3:4b`), Tailscale Serve, the WhatsApp bridge (`whatsmeow`), web viewer, and history importer all run in Docker. Only **Docker Desktop** is required on Windows.
+- **100% Dockerized** — PostgreSQL (`pgvector`), Ollama (`embeddinggemma-2` + `qwen3.5:4b`), Tailscale Serve, the WhatsApp bridge (`whatsmeow`), web viewer, and history importer all run in Docker. Only **Docker Desktop** is required on Windows.
 - **Multimodal Local AI Search** — Embeds conversation windows, photos/screenshots, and voice notes locally with **EmbeddingGemma 2** (`768`-dim `pgvector` HNSW index) fused with PostgreSQL full-text search via Reciprocal Rank Fusion (RRF).
 - **Search Right Inside WhatsApp** — Ask questions in your **Message Yourself** chat (or a pinned **Vault AI** group), get grounded local AI answers with Tailscale deep-links, and restore archived photos/videos/PDFs on demand (`!media <id>`).
 - **Immutable Backup** — Clearing chats or freeing media on your phone never deletes anything from your vault. Remote revocations are flagged rather than erased.
@@ -35,7 +35,7 @@ irm https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest/download/ins
 3. Your browser opens **`http://localhost:8080`** with a WhatsApp QR code. On your phone, open **WhatsApp → Settings → Linked Devices → Link a Device** and scan it.
 4. Once linked, open **Message Yourself** in WhatsApp and send `!help`.
 
-`install.bat` automatically detects NVIDIA GPUs (`nvidia-smi`) for GPU-accelerated Ollama embeddings, pulls `embeddinggemma-2` and `gemma3:4b`, and configures Tailscale Serve HTTPS if an auth key was provided.
+`install.bat` automatically detects NVIDIA GPUs (`nvidia-smi`) for GPU-accelerated Ollama embeddings, pulls `embeddinggemma-2` and `qwen3.5:4b`, and configures Tailscale Serve HTTPS if an auth key was provided.
 
 ### Everyday Controls (Windows)
 - **Start / Update:** double-click `install.bat`
@@ -65,7 +65,7 @@ Send any of these in **Message Yourself** (or type plain questions in a private 
 
 | Command | Description |
 | :--- | :--- |
-| `? <question>` / `!ask <question>` | Multimodal AI search + local Gemma answer + Tailscale deep-links |
+| `? <question>` / `!ask <question>` | Multimodal AI search + local Qwen3.5 4B answer + Tailscale deep-links |
 | `!find <keywords>` | Fast hybrid vector + keyword results without LLM synthesis |
 | `!media <id>` | Re-sends archived photo, video, voice note, or document `#<id>` into WhatsApp |
 | `!stats` | Shows archived chats, message count, media size, and indexed chunks |
@@ -93,7 +93,7 @@ The background indexer automatically chunks and embeds all imported history with
 | :--- | :--- | :--- |
 | `wa-bridge` | Go + [`whatsmeow`](https://github.com/tulir/whatsmeow) | Live message/media archiver, initial history sync, and in-WhatsApp bot |
 | `postgres` | PostgreSQL 17 + `pgvector` | Immutable message store, `tsvector` full-text index, 768-d HNSW vector index |
-| `ollama` | Ollama (`embeddinggemma-2`, `gemma3:4b`) | Local multimodal text/image/audio embeddings and answer synthesis |
+| `ollama` | Ollama (`embeddinggemma-2`, `qwen3.5:4b`) | Local multimodal text/image/audio embeddings and fast RAG answer synthesis |
 | `vault-api` | Python + FastAPI | Background indexer, hybrid RRF search API, HTTP-Range media streaming, QR & mobile PWA |
 | `tailscale` | Tailscale Serve (userspace) | Private HTTPS (`*.ts.net`) access from your phone with zero router ports opened |
 
@@ -105,7 +105,7 @@ Copy `.env.example` to `.env` (done automatically by `install.bat` / `scripts/se
 
 - `VAULT_DATA_DIR` — Host directory for Postgres, media, Ollama models, and Tailscale state (e.g., `D:/WhatsAppVault`).
 - `OLLAMA_EMBED_MODEL` — Defaults to `embeddinggemma-2` (multimodal text/image/audio, 768 dims). Set to `embeddinggemma` and `EMBED_MULTIMODAL=false` for text-only CPU setups.
-- `OLLAMA_CHAT_MODEL` — Local LLM for answer synthesis (defaults to `gemma3:4b`; leave blank to return ranked matches only).
+- `OLLAMA_CHAT_MODEL` — Local LLM for answer synthesis (defaults to `qwen3.5:4b` with fast non-thinking RAG mode; alternatives: `gemma4:e4b`, `phi4-mini`, or blank for ranked matches only).
 - `ENABLE_WHISPER` — Set to `true` (and uncomment `faster-whisper` in `server/requirements.txt`) to also transcribe voice notes into searchable text quotes.
 - `BOT_DEDICATED_GROUP_NAME` — Name of a private group where every message triggers AI search without a prefix (default: `Vault AI`).
 

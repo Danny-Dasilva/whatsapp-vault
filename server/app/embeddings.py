@@ -128,15 +128,18 @@ class OllamaClient:
         ]
         try:
             with httpx.Client(timeout=90.0) as client:
-                resp = client.post(
-                    f"{self.base_url}/api/chat",
-                    json={
-                        "model": self.cfg.ollama_chat_model,
-                        "messages": messages,
-                        "stream": False,
-                        "options": {"temperature": 0.2},
-                    },
-                )
+                payload: dict[str, Any] = {
+                    "model": self.cfg.ollama_chat_model,
+                    "messages": messages,
+                    "stream": False,
+                    "think": False,
+                    "options": {"temperature": 0.2},
+                }
+                resp = client.post(f"{self.base_url}/api/chat", json=payload)
+                if resp.status_code == 400:
+                    # Retry without `think` for models that do not support thinking mode toggle
+                    payload.pop("think", None)
+                    resp = client.post(f"{self.base_url}/api/chat", json=payload)
                 resp.raise_for_status()
                 data = resp.json()
             return (data.get("message") or {}).get("content", "").strip()
