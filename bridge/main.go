@@ -27,14 +27,23 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+type mediaJob struct {
+	msgID   int64
+	chatJID string
+	waMsgID string
+	ts      time.Time
+	desc    *MediaDescriptor
+}
+
 type App struct {
-	client    *whatsmeow.Client
-	store     *VaultStore
-	bot       *VaultBot
-	mediaDir  string
-	qrDir     string
-	maxMediaB int64
-	nameCache sync.Map // jid string -> friendly name
+	client     *whatsmeow.Client
+	store      *VaultStore
+	bot        *VaultBot
+	mediaDir   string
+	qrDir      string
+	maxMediaB  int64
+	nameCache  sync.Map // jid string -> friendly name
+	mediaQueue chan mediaJob
 }
 
 func main() {
@@ -67,6 +76,12 @@ func main() {
 	store.DeviceProps.Os = proto.String("WhatsApp Vault")
 	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_DESKTOP.Enum()
 	store.DeviceProps.RequireFullSync = proto.Bool(requestFullSync)
+	store.DeviceProps.HistorySyncConfig = &waCompanionReg.DeviceProps_HistorySyncConfig{
+		FullSyncDaysLimit:             proto.Uint32(365),
+		FullSyncSizeMbLimit:           proto.Uint32(1024),
+		StorageQuotaMb:                proto.Uint32(1024),
+		InlineInitialPayloadInE2EeMsg: proto.Bool(true),
+	}
 
 	ctx := context.Background()
 	dbLog := waLog.Stdout("WhatsmeowDB", "WARN", true)
@@ -92,13 +107,15 @@ func main() {
 
 	bot := NewVaultBot(client, vaultStore, vaultAPIURL, mediaDir, tailscaleBaseURL, prefixes, dedicatedGroup)
 	app := &App{
-		client:    client,
-		store:     vaultStore,
-		bot:       bot,
-		mediaDir:  mediaDir,
-		qrDir:     qrDir,
-		maxMediaB: maxMediaMB * 1024 * 1024,
+		client:     client,
+		store:      vaultStore,
+		bot:        bot,
+		mediaDir:   mediaDir,
+		qrDir:      qrDir,
+		maxMediaB:  maxMediaMB * 1024 * 1024,
+		mediaQueue: make(chan mediaJob, 2000),
 	}
+	app.startMediaWorkers(4)
 
 	client.AddEventHandler(app.handleEvent)
 	writeQRStatus(qrDir, "starting", "", "")
@@ -143,12 +160,43 @@ func main() {
 	client.Disconnect()
 }
 
+func (a *App) startMediaWorkers(workers int) {
+	for i := 0; i < workers; i++ {
+		go func() {
+			for job := range a.mediaQueue {
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				stored, err := DownloadAndSave(ctx, a.client, a.mediaDir, a.maxMediaB, job.chatJID, job.waMsgID, job.ts, job.desc)
+				if err != nil {
+					log.Printf("[media] download skipped/failed for %s: %v", job.waMsgID, err)
+					cancel()
+					continue
+				}
+				if stored != nil {
+					stored.MessageID = job.msgID
+					if _, serr := a.store.SaveMedia(ctx, *stored); serr != nil {
+						log.Printf("[media] db save failed for %s: %v", job.waMsgID, serr)
+					}
+				}
+				cancel()
+			}
+		}()
+	}
+}
+
+func (a *App) enqueueMedia(job mediaJob) {
+	select {
+	case a.mediaQueue <- job:
+	default:
+		log.Printf("[media] queue full, skipping async download for %s", job.waMsgID)
+	}
+}
+
 func (a *App) handleEvent(rawEvt any) {
 	switch evt := rawEvt.(type) {
 	case *events.Message:
-		a.handleLiveMessage(evt)
+		go a.handleLiveMessage(evt)
 	case *events.HistorySync:
-		a.handleHistorySync(evt)
+		go a.handleHistorySync(evt)
 	case *events.Connected:
 		jidStr := ""
 		if a.client.Store.ID != nil {
@@ -156,6 +204,11 @@ func (a *App) handleEvent(rawEvt any) {
 		}
 		writeQRStatus(a.qrDir, "connected", "", jidStr)
 		log.Println("[bridge] WhatsApp session active and listening.")
+	case *events.LoggedOut:
+		log.Printf("[bridge] WhatsApp logged out (%v); clearing session and restarting for fresh QR...", evt.Reason)
+		_ = a.client.Store.Delete(context.Background())
+		writeQRStatus(a.qrDir, "starting", "", "")
+		os.Exit(1)
 	}
 }
 
@@ -219,17 +272,13 @@ func (a *App) handleLiveMessage(evt *events.Message) {
 	}
 
 	if mediaDesc != nil {
-		stored, err := DownloadAndSave(ctx, a.client, a.mediaDir, a.maxMediaB, chatJID.String(), evt.Info.ID, ts, mediaDesc)
-		if err != nil {
-			log.Printf("[media] download failed for %s: %v", evt.Info.ID, err)
-			return
-		}
-		if stored != nil {
-			stored.MessageID = msgID
-			if _, err := a.store.SaveMedia(ctx, *stored); err != nil {
-				log.Printf("[media] db save failed: %v", err)
-			}
-		}
+		a.enqueueMedia(mediaJob{
+			msgID:   msgID,
+			chatJID: chatJID.String(),
+			waMsgID: evt.Info.ID,
+			ts:      ts,
+			desc:    mediaDesc,
+		})
 	}
 }
 
@@ -241,6 +290,7 @@ func (a *App) handleHistorySync(evt *events.HistorySync) {
 	log.Printf("[history] receiving sync batch (%s): %d conversations", evt.Data.GetSyncType().String(), len(convs))
 
 	saved := 0
+	failed := 0
 	for _, conv := range convs {
 		chatJID, err := types.ParseJID(conv.GetID())
 		if err != nil {
@@ -248,6 +298,9 @@ func (a *App) handleHistorySync(evt *events.HistorySync) {
 		}
 		chatJID = chatJID.ToNonAD()
 		chatName := strings.TrimSpace(conv.GetName())
+		if chatName == "" {
+			chatName = a.resolveLocalContactName(chatJID)
+		}
 
 		for _, hist := range conv.GetMessages() {
 			if hist.GetMessage() == nil {
@@ -265,20 +318,30 @@ func (a *App) handleHistorySync(evt *events.HistorySync) {
 			}
 
 			senderJID := parsed.Info.Sender.ToNonAD()
-			senderName := a.resolveSenderName(context.Background(), senderJID, parsed.Info.PushName, parsed.Info.IsFromMe)
-			if chatName == "" {
-				chatName = a.resolveChatName(context.Background(), chatJID, parsed.Info.PushName, parsed.Info.IsFromMe)
+			senderName := "Me"
+			if !parsed.Info.IsFromMe {
+				senderName = strings.TrimSpace(parsed.Info.PushName)
+				if senderName == "" {
+					senderName = a.resolveLocalContactName(senderJID)
+				}
+			}
+			if chatName == "" && !parsed.Info.IsFromMe && strings.TrimSpace(parsed.Info.PushName) != "" && chatJID.Server != types.GroupServer {
+				chatName = strings.TrimSpace(parsed.Info.PushName)
+			}
+			effectiveChatName := chatName
+			if effectiveChatName == "" {
+				effectiveChatName = chatJID.User
 			}
 
 			ts := parsed.Info.Timestamp.UTC()
 			if ts.IsZero() {
 				ts = time.Now().UTC()
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			msgID, err := a.store.SaveMessage(ctx, StoredMessage{
 				WAMessageID: parsed.Info.ID,
 				ChatJID:     chatJID.String(),
-				ChatName:    chatName,
+				ChatName:    effectiveChatName,
 				IsGroup:     chatJID.Server == types.GroupServer,
 				SenderJID:   senderJID.String(),
 				SenderName:  senderName,
@@ -290,19 +353,41 @@ func (a *App) handleHistorySync(evt *events.HistorySync) {
 				QuotedWAID:  quotedID,
 				Source:      "history_sync",
 			})
-			if err == nil {
-				saved++
-				if mediaDesc != nil {
-					if stored, derr := DownloadAndSave(ctx, a.client, a.mediaDir, a.maxMediaB, chatJID.String(), parsed.Info.ID, ts, mediaDesc); derr == nil && stored != nil {
-						stored.MessageID = msgID
-						_, _ = a.store.SaveMedia(ctx, *stored)
-					}
-				}
-			}
 			cancel()
+			if err != nil {
+				failed++
+				if failed <= 5 {
+					log.Printf("[history] save error (%s/%s): %v", chatJID.String(), parsed.Info.ID, err)
+				}
+				continue
+			}
+			saved++
+			if mediaDesc != nil {
+				a.enqueueMedia(mediaJob{
+					msgID:   msgID,
+					chatJID: chatJID.String(),
+					waMsgID: parsed.Info.ID,
+					ts:      ts,
+					desc:    mediaDesc,
+				})
+			}
 		}
 	}
-	log.Printf("[history] archived %d messages from sync batch", saved)
+	log.Printf("[history] archived %d messages from sync batch (errors=%d)", saved, failed)
+}
+
+// resolveLocalContactName checks only the local whatsmeow contact store (never blocks on network).
+func (a *App) resolveLocalContactName(jid types.JID) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if contact, err := a.client.Store.Contacts.GetContact(ctx, jid); err == nil {
+		for _, candidate := range []string{contact.FullName, contact.FirstName, contact.BusinessName, contact.PushName} {
+			if strings.TrimSpace(candidate) != "" {
+				return strings.TrimSpace(candidate)
+			}
+		}
+	}
+	return jid.User
 }
 
 func (a *App) resolveChatName(ctx context.Context, chatJID types.JID, pushName string, isFromMe bool) string {

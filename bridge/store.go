@@ -79,8 +79,13 @@ func (s *VaultStore) Close() error {
 	return s.db.Close()
 }
 
+func cleanUTF8(s string) string {
+	// PostgreSQL TEXT columns reject NUL (\x00) bytes
+	return strings.ReplaceAll(s, "\x00", "")
+}
+
 func (s *VaultStore) UpsertChat(ctx context.Context, jid, name string, isGroup bool, lastTS time.Time) error {
-	cleanName := strings.TrimSpace(name)
+	cleanName := strings.TrimSpace(cleanUTF8(name))
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO chats (jid, name, is_group, last_message_at, updated_at)
 		VALUES ($1, $2, $3, $4, NOW())
@@ -123,15 +128,15 @@ func (s *VaultStore) SaveMessage(ctx context.Context, msg StoredMessage) (int64,
 			caption = CASE WHEN EXCLUDED.caption <> '' THEN EXCLUDED.caption ELSE messages.caption END
 		RETURNING id
 	`,
-		msg.WAMessageID,
-		msg.ChatJID,
-		msg.SenderJID,
-		msg.SenderName,
+		cleanUTF8(msg.WAMessageID),
+		cleanUTF8(msg.ChatJID),
+		cleanUTF8(msg.SenderJID),
+		cleanUTF8(msg.SenderName),
 		msg.IsFromMe,
 		msg.Timestamp.UTC(),
-		msg.MessageType,
-		msg.Body,
-		msg.Caption,
+		cleanUTF8(msg.MessageType),
+		cleanUTF8(msg.Body),
+		cleanUTF8(msg.Caption),
 		quoted,
 		msg.Source,
 		string(metaJSON),

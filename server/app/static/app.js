@@ -240,6 +240,13 @@ async function pollQrStatus() {
 async function boot() {
   await Promise.all([loadStats(), loadChats(), pollQrStatus()]);
   qrPollTimer = setInterval(pollQrStatus, 3000);
+  // Keep stats and chat list fresh automatically as WhatsApp pushes history sync batches
+  setInterval(() => {
+    loadStats();
+    if (!els.chatFilter.value.trim()) {
+      loadChats();
+    }
+  }, 5000);
   // Support Tailscale deep-links sent inside WhatsApp: /?chat=<jid>&msg=<id>
   const params = new URLSearchParams(window.location.search);
   const deepChat = params.get("chat");
