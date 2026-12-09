@@ -14,14 +14,28 @@ _pool: ConnectionPool | None = None
 # cleanly upgrade existing PostgreSQL volumes without manual SQL.
 AUTO_MIGRATIONS = [
     """
-    CREATE TABLE IF NOT EXISTS accounts (
-        id          TEXT PRIMARY KEY,
-        label       TEXT NOT NULL DEFAULT '',
-        jid         TEXT NOT NULL DEFAULT '',
-        status      TEXT NOT NULL DEFAULT 'starting',
+    CREATE TABLE IF NOT EXISTS app_settings (
+        key         TEXT PRIMARY KEY,
+        value       TEXT NOT NULL,
         updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS accounts (
+        id              TEXT PRIMARY KEY,
+        label           TEXT NOT NULL DEFAULT '',
+        slug            TEXT NOT NULL DEFAULT '',
+        custom_hostname TEXT NOT NULL DEFAULT '',
+        passcode_hash   TEXT NOT NULL DEFAULT '',
+        jid             TEXT NOT NULL DEFAULT '',
+        status          TEXT NOT NULL DEFAULT 'starting',
+        updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    """,
+    "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS slug TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS custom_hostname TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS passcode_hash TEXT NOT NULL DEFAULT '';",
+    "UPDATE accounts SET slug = id WHERE slug = '';",
     "ALTER TABLE chats ADD COLUMN IF NOT EXISTS account_id TEXT NOT NULL DEFAULT 'default';",
     "ALTER TABLE chats ADD COLUMN IF NOT EXISTS raw_jid TEXT NOT NULL DEFAULT '';",
     "UPDATE chats SET raw_jid = jid WHERE raw_jid = '';",

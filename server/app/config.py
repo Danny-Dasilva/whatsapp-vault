@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     backup_dir: Path = Path("/data/backups")
     bridge_admin_url: str = "http://wa-bridge:8090"
     tailscale_base_url: str = "http://localhost:8080"
+    tailscale_socket: Path = Path("/var/run/tailscale/tailscaled.sock")
+    tailscale_socket_2: Path | None = Path("/var/run/tailscale-2/tailscaled.sock")
 
     # Automated SQL backups to Windows/Mac host folder
     backup_interval_hours: int = 24

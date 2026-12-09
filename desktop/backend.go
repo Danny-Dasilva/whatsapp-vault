@@ -183,18 +183,22 @@ func runComposeUp(installDir string, forceUpdate bool) error {
 	return fmt.Errorf("failed to start Docker containers")
 }
 
-// ensureTailscaleServe guarantees HTTP :80 (and HTTPS :443 when enabled in Tailscale Admin)
-// are actively proxying to 127.0.0.1:8080 inside the shared vault-api network namespace.
+// ensureTailscaleServe triggers vault-api's Tailscale LocalAPI manager to configure
+// HTTP :80/:8080 + HTTPS :443 on all active Tailscale nodes (primary + optional account2).
 func ensureTailscaleServe(installDir string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	httpCmd := hiddenCmdContext(ctx, "docker", "exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--http=80", "http://127.0.0.1:8080")
-	httpCmd.Dir = installDir
-	_ = httpCmd.Run()
-
-	httpsCmd := hiddenCmdContext(ctx, "docker", "exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--https=443", "http://127.0.0.1:8080")
-	httpsCmd.Dir = installDir
-	_ = httpsCmd.Run()
+	go func() {
+		client := &http.Client{Timeout: 8 * time.Second}
+		for i := 0; i < 6; i++ {
+			time.Sleep(3 * time.Second)
+			resp, err := client.Post(vaultLocalURL+"/api/tailscale/repair", "application/json", nil)
+			if err == nil {
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					return
+				}
+			}
+		}
+	}()
 }
 
 func readTailscaleURLs(installDir string) (httpsURL string, ipURL string) {

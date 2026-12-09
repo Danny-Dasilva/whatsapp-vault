@@ -77,12 +77,11 @@ services:
         echo "[ollama-init] Models ready."
     restart: "no"
 
-  # 4. Containerized Tailscale Serve (shares vault-api loopback so serve.json 127.0.0.1:8080 works!)
-  #    Exposes HTTPS :443 (*.ts.net) + HTTP :80 / :8080 (works by MagicDNS OR raw 100.x.y.z IP)
+  # 4a. Primary Tailscale Node (shares vault-api loopback; LocalAPI auto-configures HTTP :80/:8080 + HTTPS :443)
   tailscale:
     image: tailscale/tailscale:latest
     container_name: wa-vault-tailscale
-    profiles: ["tailscale"]
+    profiles: ["tailscale", "tailscale-multi"]
     network_mode: service:vault-api
     restart: unless-stopped
     depends_on:
@@ -92,12 +91,33 @@ services:
       TS_HOSTNAME: ${TS_HOSTNAME:-whatsapp-vault}
       TS_AUTHKEY: ${TS_AUTHKEY:-}
       TS_STATE_DIR: /var/lib/tailscale
-      TS_SERVE_CONFIG: /config/serve.json
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
       TS_USERSPACE: "true"
       TS_EXTRA_ARGS: ${TS_EXTRA_ARGS:-}
     volumes:
       - tailscale_state:/var/lib/tailscale
-      - ./tailscale/serve.json:/config/serve.json:ro
+      - tailscale_run:/var/run/tailscale
+
+  # 4b. Optional 2nd Tailscale Node (separate MagicDNS URL for Account #2, e.g. https://wa-account2.<tailnet>.ts.net)
+  #     Enable by setting COMPOSE_PROFILES=tailscale-multi and TS_HOSTNAME_2 / TS_AUTHKEY_2 in .env
+  tailscale-2:
+    image: tailscale/tailscale:latest
+    container_name: wa-vault-tailscale-2
+    profiles: ["tailscale-multi"]
+    network_mode: service:vault-api
+    restart: unless-stopped
+    depends_on:
+      vault-api:
+        condition: service_started
+    environment:
+      TS_HOSTNAME: ${TS_HOSTNAME_2:-whatsapp-vault-2}
+      TS_AUTHKEY: ${TS_AUTHKEY_2:-}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SOCKET: /var/run/tailscale-2/tailscaled.sock
+      TS_USERSPACE: "true"
+    volumes:
+      - tailscale_state_2:/var/lib/tailscale
+      - tailscale_run_2:/var/run/tailscale-2
 
   # 5. Python FastAPI AI Search + EmbeddingGemma 2 Indexer + Mobile PWA + QR UI
   #    Starts immediately once Postgres is ready (does not block on Ollama model downloads)
@@ -133,6 +153,8 @@ services:
       - ${VAULT_DATA_DIR:-./data}/media:/data/media
       - ${VAULT_DATA_DIR:-./data}/backups:/data/backups
       - qr_state:/data/qr:ro
+      - tailscale_run:/var/run/tailscale
+      - tailscale_run_2:/var/run/tailscale-2
     ports:
       - "127.0.0.1:${VAULT_HTTP_PORT:-8080}:8080"
     healthcheck:
@@ -193,4 +215,7 @@ volumes:
   pgdata:
   ollama_models:
   tailscale_state:
+  tailscale_state_2:
+  tailscale_run:
+  tailscale_run_2:
   qr_state:

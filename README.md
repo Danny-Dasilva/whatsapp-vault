@@ -51,12 +51,17 @@ To access your vault from your phone anywhere:
 
 ---
 
-## Syncing Multiple WhatsApp Accounts
+## Syncing Multiple WhatsApp Accounts & Per-Account Routing / Login
 
-1. Open **WhatsApp Vault** on Windows (or via Tailscale on your phone).
-2. Click **`+ Account`** at the top of the sidebar and enter a label (e.g., `Work`, `Personal`, `Jessi`).
-3. Scan the QR code with that phone's WhatsApp (**Settings → Linked Devices → Link a Device**).
-4. Use the account dropdown to view **All Accounts** together or filter chats and AI search to a single account.
+1. Open **Settings → Accounts** inside **WhatsApp Vault** (or click **`+ Account`** in the sidebar) and give the account a label (e.g., `Danny`, `Jessi`, `Work`).
+2. Scan the QR code with that phone's WhatsApp (**Settings → Linked Devices → Link a Device**).
+3. Configure each account in **Settings → Accounts**:
+   - **Per-Account Direct URL (`/u/<slug>`):** e.g. `https://whatsapp-vault.<tailnet>.ts.net/u/danny` and `https://whatsapp-vault.<tailnet>.ts.net/u/jessi`.
+   - **Optional 2nd Dedicated MagicDNS Hostname:** set `COMPOSE_PROFILES=tailscale-multi`, `TS_HOSTNAME_2=wa-jessi`, and `TS_AUTHKEY_2=...` in `.env`, then set that account's **Dedicated MagicDNS Hostname** to `wa-jessi` (or `wa-jessi.<tailnet>.ts.net`) in **Settings → Accounts**—visiting that MagicDNS URL automatically locks to that account only.
+   - **Per-Account PIN:** set a PIN on any account so remote Tailscale visitors must unlock that account before viewing chats/media.
+   - **Per-Account Backups:** click **Backup** on any account (or **Backup All Accounts Now** in **Settings → Backups**) to save both the full Postgres dump and individual portable `.json.gz` backups for every linked account into `<VAULT_DATA_DIR>\backups\`.
+
+> **Tailscale Diagnostics:** Open **Settings → Tailscale & Routing** anytime to view live node status directly from Tailscale's LocalAPI, sign in with 1 click if an auth key expired, see your exact HTTPS/HTTP/IP URLs, or click **Repair Tailscale Routing**.
 
 ---
 

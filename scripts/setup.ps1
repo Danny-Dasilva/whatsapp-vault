@@ -226,64 +226,58 @@ if (-not $upOk) {
     }
 }
 
-# 6. Auto-discover containerized Tailscale URLs, configure HTTP + HTTPS Serve, and wire deep-links
+# 6. Wait for vault-api health and auto-configure Tailscale Serve via LocalAPI
 $tsUrl = ""
 $tsIpUrl = ""
-$tsHttpsOk = $false
+$tsAuthUrl = ""
 $envNow = Get-Content ".env" -Raw
-if ($envNow -match "(?m)^COMPOSE_PROFILES=.*tailscale") {
-    Write-Host "`n[i] Waiting for Tailscale container to join your tailnet..." -ForegroundColor Cyan
-    for ($i = 0; $i -lt 30; $i++) {
-        Start-Sleep -Seconds 2
-        try {
-            $rawStatus = & docker exec wa-vault-tailscale tailscale status --json 2>$null
-            if ($LASTEXITCODE -eq 0 -and $rawStatus) {
-                $statusJson = ($rawStatus -join "`n") | ConvertFrom-Json
-                if ($statusJson.Self.TailscaleIPs -and $statusJson.Self.TailscaleIPs.Count -gt 0) {
-                    $tsIpUrl = "http://$($statusJson.Self.TailscaleIPs[0])"
-                }
-                if ($statusJson.Self.DNSName) {
-                    $dns = $statusJson.Self.DNSName.TrimEnd(".")
-                    $tsUrl = "https://$dns"
-                    break
-                }
-            }
-        } catch {
-            # still booting
+
+Write-Host "`n[i] Waiting for WhatsApp Vault backend..." -ForegroundColor Cyan
+$uiReady = $false
+for ($i = 0; $i -lt 45; $i++) {
+    try {
+        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8080/api/health" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+        if ($resp.StatusCode -eq 200) {
+            $uiReady = $true
+            break
         }
+    } catch {
+        Start-Sleep -Seconds 2
+    }
+}
+
+if ($uiReady -and ($envNow -match "(?m)^COMPOSE_PROFILES=.*tailscale")) {
+    Write-Host "`n[i] Configuring Tailscale Serve routing via LocalAPI..." -ForegroundColor Cyan
+    for ($i = 0; $i -lt 15; $i++) {
+        try {
+            $tsResp = Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/tailscale/repair" -Method Post -TimeoutSec 10
+            $primary = $tsResp.nodes | Where-Object { $_.name -eq "primary" } | Select-Object -First 1
+            if ($primary -and $primary.backend_state -eq "Running") {
+                if ($primary.https_url) { $tsUrl = $primary.https_url }
+                elseif ($primary.http_url) { $tsUrl = $primary.http_url }
+                if ($primary.ip_url) { $tsIpUrl = $primary.ip_url }
+                break
+            }
+            if ($primary -and $primary.auth_url) {
+                $tsAuthUrl = $primary.auth_url
+                break
+            }
+        } catch {}
+        Start-Sleep -Seconds 2
     }
 
-    if ($tsUrl -or $tsIpUrl) {
-        # Ensure HTTP :80 works even when HTTPS Certificates are disabled in Tailscale Admin,
-        # and also enable HTTPS :443 when Tailscale HTTPS Certificates are turned on.
-        Write-Host "[i] Configuring Tailscale Serve routing..." -ForegroundColor Cyan
-        $null = Invoke-Quiet -FilePath "docker" -ArgumentList @("exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--http=80", "http://127.0.0.1:8080")
-        $tsHttpsOk = Invoke-Quiet -FilePath "docker" -ArgumentList @("exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--https=443", "http://127.0.0.1:8080")
-
-        $effectiveUrl = if ($tsHttpsOk -and $tsUrl) { $tsUrl } elseif ($tsIpUrl) { $tsIpUrl } else { $tsUrl }
+    if ($tsAuthUrl) {
+        Write-Host "[!] Tailscale needs login (auth key missing or expired)." -ForegroundColor Yellow
+        Write-Host "    Sign in at: $tsAuthUrl" -ForegroundColor Cyan
+        Write-Host "    (You can also click the sign-in link anytime inside Settings -> Tailscale & Routing.)" -ForegroundColor Gray
+    } elseif ($tsUrl -or $tsIpUrl) {
+        $effectiveUrl = if ($tsUrl) { $tsUrl } else { $tsIpUrl }
         $envNow = $envNow -replace "(?m)^TAILSCALE_BASE_URL=.*$", "TAILSCALE_BASE_URL=$effectiveUrl"
         Set-Content -Path ".env" -Value $envNow -NoNewline
-
-        if ($tsHttpsOk -and $tsUrl) {
-            Write-Host "[ok] Tailscale HTTPS ready: $tsUrl" -ForegroundColor Green
-        } else {
-            Write-Host "[!] Tailscale HTTPS Certificates are not enabled yet in Tailscale Admin -> DNS." -ForegroundColor Yellow
-            Write-Host "    Enable HTTPS at https://login.tailscale.com/admin/dns for https://*.ts.net" -ForegroundColor Yellow
-        }
+        Write-Host "[ok] Tailscale routing active: $effectiveUrl" -ForegroundColor Green
         if ($tsIpUrl) {
-            Write-Host "[ok] Tailscale HTTP/IP ready: $tsIpUrl (works immediately on any Tailscale device)" -ForegroundColor Green
+            Write-Host "[ok] Direct Tailscale IP:      $tsIpUrl" -ForegroundColor Green
         }
-
-        # Recreate vault-api + wa-bridge + tailscale together so tailscale attaches to the new vault-api network namespace
-        & docker compose @composeFiles up -d --no-build --force-recreate vault-api wa-bridge tailscale
-        if ($LASTEXITCODE -ne 0) {
-            & docker compose @composeFiles up -d --build --force-recreate vault-api wa-bridge tailscale
-        }
-        Start-Sleep -Seconds 3
-        $null = Invoke-Quiet -FilePath "docker" -ArgumentList @("exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--http=80", "http://127.0.0.1:8080")
-        $null = Invoke-Quiet -FilePath "docker" -ArgumentList @("exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--https=443", "http://127.0.0.1:8080")
-    } else {
-        Write-Host "[!] Tailscale is still connecting. Check 'docker logs wa-vault-tailscale' (confirm your TS_AUTHKEY is valid)." -ForegroundColor Yellow
     }
 }
 
@@ -316,20 +310,7 @@ try {
     }
 } catch {}
 
-# 8. Wait for backend health check and launch the Windows Desktop App
-Write-Host "`n[i] Waiting for WhatsApp Vault backend..." -ForegroundColor Cyan
-$uiReady = $false
-for ($i = 0; $i -lt 45; $i++) {
-    try {
-        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8080/api/health" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
-        if ($resp.StatusCode -eq 200) {
-            $uiReady = $true
-            break
-        }
-    } catch {
-        Start-Sleep -Seconds 2
-    }
-}
+# 8. Print final summary and launch the Windows Desktop App
 
 Write-Host "`n====================================================" -ForegroundColor Green
 Write-Host "  WhatsApp Vault is READY!" -ForegroundColor Green

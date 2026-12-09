@@ -32,9 +32,11 @@ for _mod in ("psycopg", "psycopg.rows", "psycopg_pool", "httpx", "pydantic_setti
                 stub.SettingsConfigDict = lambda **kw: kw
             sys.modules[_mod] = stub
 
+from app.auth import hash_passcode, parse_session, sign_session, slugify, verify_passcode  # noqa: E402
 from app.embeddings import build_multimodal_embed_payload, build_text_embed_payload  # noqa: E402
 from app.indexer import group_messages_into_chunks, render_message_line  # noqa: E402
 from app.search import build_deep_link, reciprocal_rank_fusion  # noqa: E402
+from app.tailscale_mgr import build_serve_config  # noqa: E402
 from import_history import copy_media_to_vault, parse_exporter_json  # noqa: E402
 
 
@@ -157,6 +159,34 @@ class TestHistoryImporter(unittest.TestCase):
             self.assertEqual(size, len(b"fake-jpeg-bytes"))
             self.assertEqual(len(digest), 64)
             self.assertTrue((dst / Path(rel_posix)).is_file())
+
+
+class TestAuthAndTailscaleConfig(unittest.TestCase):
+    def test_passcode_hashing_and_session_tokens(self):
+        h = hash_passcode("4821")
+        self.assertTrue(verify_passcode("4821", h))
+        self.assertFalse(verify_passcode("0000", h))
+        self.assertEqual(slugify("Jessi's Work!"), "jessi-s-work")
+
+        tok = sign_session("acct-2", is_admin=False, secret="test-secret")
+        parsed = parse_session(tok, secret="test-secret")
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["aid"], "acct-2")
+        self.assertFalse(parsed["adm"])
+        self.assertIsNone(parse_session(tok, secret="wrong-secret"))
+
+    def test_tailscale_serve_config_http_and_https(self):
+        http_only = build_serve_config(cert_domain=None, backend_port=8080)
+        self.assertIn("80", http_only["TCP"])
+        self.assertIn("8080", http_only["TCP"])
+        self.assertNotIn("Web", http_only)
+
+        both = build_serve_config(cert_domain="whatsapp-vault.tail123.ts.net.", backend_port=8080)
+        self.assertIn("443", both["TCP"])
+        self.assertEqual(
+            both["Web"]["whatsapp-vault.tail123.ts.net:443"]["Handlers"]["/"]["Proxy"],
+            "http://127.0.0.1:8080",
+        )
 
 
 if __name__ == "__main__":

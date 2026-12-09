@@ -1,28 +1,31 @@
 -- ==============================================================================
--- WhatsApp Vault - PostgreSQL + pgvector Schema (Multi-Account)
--- Compatible with Windows, macOS, and Linux Docker deployments
+-- WhatsApp Vault - PostgreSQL + pgvector Schema (Multi-Account + Auth + Routing)
 -- ==============================================================================
 
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
--- Separate schema for whatsmeow internal session tables (keys, contacts, app state)
 CREATE SCHEMA IF NOT EXISTS whatsmeow;
 
--- ------------------------------------------------------------------------------
--- 0. Linked WhatsApp Accounts (supports 1, 2, 3+ WhatsApp accounts simultaneously)
--- ------------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS accounts (
-    id          TEXT PRIMARY KEY,
-    label       TEXT NOT NULL DEFAULT '',
-    jid         TEXT NOT NULL DEFAULT '',
-    status      TEXT NOT NULL DEFAULT 'starting', -- starting, qr, connected, logged_out
+-- App-level persistent settings (e.g., signing secret, active Tailscale URL)
+CREATE TABLE IF NOT EXISTS app_settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- ------------------------------------------------------------------------------
--- 1. Chats (DMs & Groups; namespaced per account so 2 accounts never collide)
--- ------------------------------------------------------------------------------
+-- Linked WhatsApp Accounts (1, 2, 3+ accounts with optional PIN & dedicated MagicDNS hostname)
+CREATE TABLE IF NOT EXISTS accounts (
+    id              TEXT PRIMARY KEY,
+    label           TEXT NOT NULL DEFAULT '',
+    slug            TEXT NOT NULL DEFAULT '',
+    custom_hostname TEXT NOT NULL DEFAULT '',
+    passcode_hash   TEXT NOT NULL DEFAULT '',
+    jid             TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'starting',
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS chats (
     jid             TEXT PRIMARY KEY,
     account_id      TEXT NOT NULL DEFAULT 'default',
@@ -37,9 +40,6 @@ CREATE TABLE IF NOT EXISTS chats (
 CREATE INDEX IF NOT EXISTS idx_chats_last_message ON chats (last_message_at DESC NULLS LAST);
 CREATE INDEX IF NOT EXISTS idx_chats_account ON chats (account_id, last_message_at DESC NULLS LAST);
 
--- ------------------------------------------------------------------------------
--- 2. Messages (Immutable local backup - remote deletes are flagged, never wiped)
--- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS messages (
     id                  BIGSERIAL PRIMARY KEY,
     account_id          TEXT NOT NULL DEFAULT 'default',
@@ -77,9 +77,6 @@ CREATE INDEX IF NOT EXISTS idx_messages_ts ON messages (timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_unindexed ON messages (id) WHERE indexed_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_tsv ON messages USING GIN (search_tsv);
 
--- ------------------------------------------------------------------------------
--- 3. Media (Stored as relative POSIX paths under MEDIA_DIR for Windows/Mac portability)
--- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS media (
     id              BIGSERIAL PRIMARY KEY,
     account_id      TEXT NOT NULL DEFAULT 'default',
@@ -102,9 +99,6 @@ CREATE TABLE IF NOT EXISTS media (
 CREATE INDEX IF NOT EXISTS idx_media_chat ON media (chat_jid, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_media_unembedded ON media (id) WHERE media_embedded = FALSE;
 
--- ------------------------------------------------------------------------------
--- 4. Semantic Search Chunks (Conversational windows + Multimodal media embeddings)
--- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS search_chunks (
     id                  BIGSERIAL PRIMARY KEY,
     account_id          TEXT NOT NULL DEFAULT 'default',
