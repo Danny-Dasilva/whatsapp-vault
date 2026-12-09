@@ -52,7 +52,7 @@ from pathlib import Path
 p = Path(".env")
 p.write_text(re.sub(r"^TAILSCALE_BASE_URL=.*$", f"TAILSCALE_BASE_URL={sys.argv[1]}", p.read_text(), flags=re.M))
 PY
-      docker compose up -d vault-api wa-bridge
+      docker compose up -d --no-build
       echo "[ok] Tailscale HTTPS URL ready: ${TS_URL}"
       break
     fi

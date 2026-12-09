@@ -219,8 +219,9 @@ if ($LASTEXITCODE -ne 0) {
     }
 }
 
-# 6. Auto-discover containerized Tailscale HTTPS URL and wire deep-links
+# 6. Auto-discover containerized Tailscale HTTPS URL + IP and wire deep-links
 $tsUrl = ""
+$tsIpUrl = ""
 $envNow = Get-Content ".env" -Raw
 if ($envNow -match "(?m)^COMPOSE_PROFILES=.*tailscale") {
     Write-Host "`n[i] Waiting for Tailscale container to join your tailnet..." -ForegroundColor Cyan
@@ -230,6 +231,9 @@ if ($envNow -match "(?m)^COMPOSE_PROFILES=.*tailscale") {
             $rawStatus = & docker exec wa-vault-tailscale tailscale status --json 2>$null
             if ($LASTEXITCODE -eq 0 -and $rawStatus) {
                 $statusJson = ($rawStatus -join "`n") | ConvertFrom-Json
+                if ($statusJson.Self.TailscaleIPs -and $statusJson.Self.TailscaleIPs.Count -gt 0) {
+                    $tsIpUrl = "http://$($statusJson.Self.TailscaleIPs[0])"
+                }
                 if ($statusJson.Self.DNSName) {
                     $dns = $statusJson.Self.DNSName.TrimEnd(".")
                     $tsUrl = "https://$dns"
@@ -245,7 +249,11 @@ if ($envNow -match "(?m)^COMPOSE_PROFILES=.*tailscale") {
         $envNow = $envNow -replace "(?m)^TAILSCALE_BASE_URL=.*$", "TAILSCALE_BASE_URL=$tsUrl"
         Set-Content -Path ".env" -Value $envNow -NoNewline
         Write-Host "[ok] Private Tailscale HTTPS URL ready: $tsUrl" -ForegroundColor Green
-        & docker compose @composeFiles up -d vault-api wa-bridge
+        if ($tsIpUrl) {
+            Write-Host "[ok] Direct Tailscale IP fallback:      $tsIpUrl" -ForegroundColor Green
+        }
+        # Recreate all dependent services (including tailscale sharing vault-api network namespace)
+        & docker compose @composeFiles up -d --no-build
     } else {
         Write-Host "[!] Tailscale is still connecting. Check 'docker logs wa-vault-tailscale' and set TAILSCALE_BASE_URL in .env." -ForegroundColor Yellow
     }
@@ -282,7 +290,10 @@ Write-Host "  WhatsApp Vault is READY!" -ForegroundColor Green
 Write-Host "====================================================" -ForegroundColor Green
 Write-Host "  Local Web UI:  http://localhost:8080"
 if ($tsUrl) {
-    Write-Host "  Phone URL:     $tsUrl  (open on phone with Tailscale on)" -ForegroundColor Cyan
+    Write-Host "  Phone HTTPS:   $tsUrl  (requires HTTPS enabled in Tailscale Admin -> DNS)" -ForegroundColor Cyan
+}
+if ($tsIpUrl) {
+    Write-Host "  Phone HTTP:    $tsIpUrl  (works immediately on any Tailscale device)" -ForegroundColor Cyan
 }
 Write-Host "  AI Models:     Downloading in background (check: docker logs -f wa-vault-ollama-init)"
 if (-not $uiReady) {

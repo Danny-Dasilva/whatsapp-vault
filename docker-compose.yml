@@ -77,18 +77,19 @@ services:
         echo "[ollama-init] Models ready."
     restart: "no"
 
-  # 4. Containerized Tailscale Serve (private HTTPS *.ts.net -> vault-api:8080)
-  #    Enabled automatically when TS_AUTHKEY is provided (profile: tailscale)
+  # 4. Containerized Tailscale Serve (shares vault-api loopback so serve.json 127.0.0.1:8080 works!)
+  #    Exposes HTTPS :443 (*.ts.net) + HTTP :80 / :8080 (works by MagicDNS OR raw 100.x.y.z IP)
   tailscale:
     image: tailscale/tailscale:latest
     container_name: wa-vault-tailscale
     profiles: ["tailscale"]
-    hostname: ${TS_HOSTNAME:-whatsapp-vault}
+    network_mode: service:vault-api
     restart: unless-stopped
     depends_on:
       vault-api:
         condition: service_started
     environment:
+      TS_HOSTNAME: ${TS_HOSTNAME:-whatsapp-vault}
       TS_AUTHKEY: ${TS_AUTHKEY:-}
       TS_STATE_DIR: /var/lib/tailscale
       TS_SERVE_CONFIG: /config/serve.json

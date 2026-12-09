@@ -1,5 +1,11 @@
 {
   "TCP": {
+    "80": {
+      "TCPForward": "127.0.0.1:8080"
+    },
+    "8080": {
+      "TCPForward": "127.0.0.1:8080"
+    },
     "443": {
       "HTTPS": true
     }
@@ -8,7 +14,7 @@
     "${TS_CERT_DOMAIN}:443": {
       "Handlers": {
         "/": {
-          "Proxy": "http://vault-api:8080"
+          "Proxy": "http://127.0.0.1:8080"
         }
       }
     }
