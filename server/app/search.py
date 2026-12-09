@@ -223,7 +223,11 @@ def ask_vault(
     hits = hybrid_search(query=query, top_k=top_k, chat_jid=chat_jid, ollama=ollama)
     answer = ""
     if synthesize and hits:
-        answer = ollama.synthesize_answer(query, [h.snippet for h in hits])
+        formatted = [
+            f"[Excerpt {idx} | Chat: {h.chat_name} | Date: {h.timestamp}]\n{h.snippet}"
+            for idx, h in enumerate(hits, start=1)
+        ]
+        answer = ollama.synthesize_answer(query, formatted)
     return {
         "query": query,
         "answer": answer,

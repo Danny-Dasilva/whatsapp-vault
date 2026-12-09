@@ -117,7 +117,8 @@ class OllamaClient:
                 "content": (
                     "You are a private local WhatsApp archive assistant. "
                     "Answer the user's question concisely using ONLY the retrieved WhatsApp excerpts below. "
-                    "Cite the chat name and date when relevant. If the excerpts do not contain the answer, say so clearly. "
+                    "Never guess or invent names, quotes, or dates. Cite [Excerpt N] and the chat name/date when relevant. "
+                    "If the excerpts do not contain the answer, state 'Not mentioned in the retrieved messages.' "
                     "Keep the reply concise and readable on a phone screen."
                 ),
             },
@@ -133,7 +134,12 @@ class OllamaClient:
                     "messages": messages,
                     "stream": False,
                     "think": False,
-                    "options": {"temperature": 0.2},
+                    "options": {
+                        "temperature": 0.0,
+                        "top_p": 0.2,
+                        "repeat_penalty": 1.1,
+                        "num_ctx": 8192,
+                    },
                 }
                 resp = client.post(f"{self.base_url}/api/chat", json=payload)
                 if resp.status_code == 400:

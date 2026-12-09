@@ -123,7 +123,7 @@ jobs:
           cat <<'EOF' | sed "s|__TAG__|${TAG_NAME}|g" > release-notes.md
           ## WhatsApp Vault __TAG__
 
-          100% Dockerized local, AI-searchable WhatsApp backup (PostgreSQL `pgvector` + Ollama `embeddinggemma-2` + `qwen3.5:4b` + Tailscale Serve + in-WhatsApp recall bot + mobile PWA).
+          100% Dockerized local, AI-searchable WhatsApp backup (PostgreSQL `pgvector` + Ollama `embeddinggemma-2` + `granite4:micro-h` + Tailscale Serve + in-WhatsApp recall bot + mobile PWA).
 
           ### Windows Quick Install (2 Ways)
 
