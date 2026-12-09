@@ -115,6 +115,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-vault}:${POSTGRES_PASSWORD:-change_me_strong_password}@postgres:5432/${POSTGRES_DB:-whatsapp_vault}
       MEDIA_DIR: /data/media
       QR_DIR: /data/qr
+      BACKUP_DIR: /data/backups
+      BRIDGE_ADMIN_URL: http://wa-bridge:8090
       TAILSCALE_BASE_URL: ${TAILSCALE_BASE_URL:-http://localhost:8080}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
       OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-embeddinggemma-2}
@@ -129,6 +131,7 @@ services:
       CHUNK_GAP_MINUTES: ${CHUNK_GAP_MINUTES:-20}
     volumes:
       - ${VAULT_DATA_DIR:-./data}/media:/data/media
+      - ${VAULT_DATA_DIR:-./data}/backups:/data/backups
       - qr_state:/data/qr:ro
     ports:
       - "127.0.0.1:${VAULT_HTTP_PORT:-8080}:8080"
@@ -154,6 +157,7 @@ services:
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-vault}:${POSTGRES_PASSWORD:-change_me_strong_password}@postgres:5432/${POSTGRES_DB:-whatsapp_vault}?sslmode=disable
       VAULT_API_URL: http://vault-api:8080
+      ADMIN_ADDR: :8090
       MEDIA_DIR: /data/media
       QR_DIR: /data/qr
       TAILSCALE_BASE_URL: ${TAILSCALE_BASE_URL:-http://localhost:8080}

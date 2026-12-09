@@ -159,7 +159,7 @@ if (-not (Test-Path ".env")) {
     }
 
     $winPath = $userData -replace "/", "\"
-    foreach ($sub in @("postgres", "media", "ollama", "tailscale", "qr", "import")) {
+    foreach ($sub in @("postgres", "media", "backups", "ollama", "tailscale", "qr", "import")) {
         New-Item -ItemType Directory -Force -Path (Join-Path $winPath $sub) | Out-Null
     }
 
@@ -191,7 +191,7 @@ if (-not (Test-Path ".env")) {
     $existingEnv = Get-Content ".env" -Raw
     if ($existingEnv -match "(?m)^VAULT_DATA_DIR=(.+)$") {
         $winPath = $Matches[1].Trim().Trim('"') -replace "/", "\"
-        foreach ($sub in @("postgres", "media", "ollama", "tailscale", "qr", "import")) {
+        foreach ($sub in @("postgres", "media", "backups", "ollama", "tailscale", "qr", "import")) {
             New-Item -ItemType Directory -Force -Path (Join-Path $winPath $sub) | Out-Null
         }
     }

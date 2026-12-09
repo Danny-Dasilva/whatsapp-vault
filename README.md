@@ -4,7 +4,9 @@ Self-hosted, local-first, AI-searchable WhatsApp archive that runs on your Windo
 
 ## Features
 
-- **Native Windows Desktop App with Auto-Updates (`WhatsAppVault.exe`)** — Lightweight (~6 MB) WebView2 desktop window (not a browser tab) that automatically starts the local Docker backend, checks GitHub Releases for new versions, verifies SHA-256 checksums, updates both the app and Docker containers, and restarts seamlessly.
+- **Multi-Account WhatsApp Sync** — Link 2, 3, or more WhatsApp accounts simultaneously right from the **`+ Account`** button in the app. Filter chats/search by account or search across every linked account at once without contact collisions.
+- **Native Windows Desktop App with Unattended Push Auto-Updates (`WhatsAppVault.exe`)** — Lightweight (~6 MB) WebView2 desktop app that automatically checks GitHub Releases every 30 minutes (`AUTO_UPDATE=true`), takes a pre-update database backup, verifies SHA-256 checksums, runs idempotent DB schema migrations, rolls out new Docker containers (`--remove-orphans`), swaps `WhatsAppVault.exe`, and restarts seamlessly—preserving `.env` and all user data.
+- **Automated Daily Backups** — Writes compressed daily PostgreSQL dumps (`.sql.gz`, keeping the latest 14) straight into `<VAULT_DATA_DIR>\backups\` on your Windows drive (plus an on-demand **Backup** button in the top bar).
 - **100% Dockerized Backend** — PostgreSQL (`pgvector`), Ollama (`embeddinggemma-2` + `granite4:micro-h`), Tailscale Serve, the WhatsApp bridge (`whatsmeow`), API/PWA, and history importer all run in Docker. Only **Docker Desktop** is required on Windows.
 - **Multimodal Local AI Search** — Embeds conversation windows, photos/screenshots, and voice notes locally with **EmbeddingGemma 2** (`768`-dim `pgvector` HNSW index) fused with PostgreSQL full-text search via Reciprocal Rank Fusion (RRF).
 - **Search Right Inside WhatsApp** — Ask questions in your **Message Yourself** chat (or a pinned **Vault AI** group), get grounded local AI answers with Tailscale deep-links, and restore archived photos/videos/PDFs on demand (`!media <id>`).

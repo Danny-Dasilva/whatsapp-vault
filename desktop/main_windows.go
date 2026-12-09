@@ -304,20 +304,52 @@ func main() {
 			w.Navigate(vaultLocalURL)
 		})
 
-		// Periodic background update check every 6 hours while desktop app stays open
-		ticker := time.NewTicker(6 * time.Hour)
-		defer ticker.Stop()
-		for range ticker.C {
+		runUpdateCheck := func() {
 			info := CheckForUpdate()
 			mu.Lock()
 			latestUpdate = info
+			already := updateInFlight
 			mu.Unlock()
-			if info.UpdateAvailable {
-				raw, _ := json.Marshal(info)
-				w.Dispatch(func() {
-					w.Eval(fmt.Sprintf(`if(window.__waVaultShowUpdate)window.__waVaultShowUpdate(%s);`, string(raw)))
-				})
+			if !info.UpdateAvailable || already {
+				return
 			}
+			raw, _ := json.Marshal(info)
+			w.Dispatch(func() {
+				w.Eval(fmt.Sprintf(`if(window.__waVaultShowUpdate)window.__waVaultShowUpdate(%s);`, string(raw)))
+			})
+			if isAutoUpdateEnabled(installDir) {
+				mu.Lock()
+				if updateInFlight {
+					mu.Unlock()
+					return
+				}
+				updateInFlight = true
+				mu.Unlock()
+				err := ApplyUpdate(installDir, info, func(step string) {
+					b, _ := json.Marshal("Auto-update " + info.LatestVersion + ": " + step)
+					w.Dispatch(func() {
+						w.Eval(fmt.Sprintf(`if(window.__waVaultUpdateProgress)window.__waVaultUpdateProgress(%s);`, string(b)))
+					})
+				})
+				mu.Lock()
+				updateInFlight = false
+				mu.Unlock()
+				if err != nil {
+					b, _ := json.Marshal("Auto-update error: " + err.Error())
+					w.Dispatch(func() {
+						w.Eval(fmt.Sprintf(`if(window.__waVaultUpdateProgress)window.__waVaultUpdateProgress(%s);`, string(b)))
+					})
+				}
+			}
+		}
+
+		// Check automatically shortly after launch and every 30 minutes for remote push updates
+		time.Sleep(15 * time.Second)
+		runUpdateCheck()
+		ticker := time.NewTicker(30 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			runUpdateCheck()
 		}
 	}()
 

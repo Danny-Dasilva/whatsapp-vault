@@ -8,7 +8,13 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://vault:change_me_strong_password@localhost:5432/whatsapp_vault"
     media_dir: Path = Path("/data/media")
     qr_dir: Path = Path("/data/qr")
+    backup_dir: Path = Path("/data/backups")
+    bridge_admin_url: str = "http://wa-bridge:8090"
     tailscale_base_url: str = "http://localhost:8080"
+
+    # Automated SQL backups to Windows/Mac host folder
+    backup_interval_hours: int = 24
+    backup_retain_count: int = 14
 
     # Ollama (runs containerized at http://ollama:11434 by default)
     ollama_base_url: str = "http://ollama:11434"

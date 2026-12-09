@@ -2,9 +2,10 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# ffmpeg is helpful for optional voice-note transcription (faster-whisper)
+# ffmpeg for optional voice-note transcription + postgresql-client for automated pg_dump backups
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

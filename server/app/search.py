@@ -78,6 +78,7 @@ def hybrid_search(
     query: str,
     top_k: int = 6,
     chat_jid: str | None = None,
+    account_id: str | None = None,
     ollama: OllamaClient | None = None,
 ) -> list[SearchHit]:
     client = ollama or OllamaClient(settings)
@@ -92,15 +93,20 @@ def hybrid_search(
     except Exception as exc:
         logger.warning("Semantic embedding unavailable, falling back to full-text search: %s", exc)
 
-    chat_filter_sql = "AND sc.chat_jid = %s" if chat_jid else ""
+    filter_clauses: list[str] = []
+    filter_params: list[Any] = []
+    if chat_jid:
+        filter_clauses.append("sc.chat_jid = %s")
+        filter_params.append(chat_jid)
+    if account_id:
+        filter_clauses.append("sc.account_id = %s")
+        filter_params.append(account_id)
+    extra_filter_sql = ("AND " + " AND ".join(filter_clauses)) if filter_clauses else ""
 
     with get_conn() as conn:
         if query_vec is not None:
             vec_lit = format_pgvector(query_vec)
-            params: list[Any] = [vec_lit]
-            if chat_jid:
-                params.append(chat_jid)
-            params.extend([vec_lit, candidate_limit])
+            params: list[Any] = [vec_lit, *filter_params, vec_lit, candidate_limit]
             vector_rows = conn.execute(
                 f"""
                 SELECT sc.id AS chunk_id, sc.chunk_type, sc.chat_jid,
@@ -112,17 +118,14 @@ def hybrid_search(
                 FROM search_chunks sc
                 JOIN chats c ON c.jid = sc.chat_jid
                 LEFT JOIN media med ON med.id = sc.media_id
-                WHERE TRUE {chat_filter_sql}
+                WHERE TRUE {extra_filter_sql}
                 ORDER BY sc.embedding <=> %s::vector ASC
                 LIMIT %s
                 """,
                 params,
             ).fetchall()
 
-        fts_params: list[Any] = [query, query]
-        if chat_jid:
-            fts_params.append(chat_jid)
-        fts_params.append(candidate_limit)
+        fts_params: list[Any] = [query, query, *filter_params, candidate_limit]
 
         fts_rows = conn.execute(
             f"""
@@ -136,7 +139,7 @@ def hybrid_search(
             JOIN chats c ON c.jid = sc.chat_jid
             LEFT JOIN media med ON med.id = sc.media_id
             WHERE sc.search_tsv @@ plainto_tsquery('simple', %s)
-              {chat_filter_sql}
+              {extra_filter_sql}
             ORDER BY fts_score DESC
             LIMIT %s
             """,
@@ -145,11 +148,16 @@ def hybrid_search(
 
         # Fallback directly to raw messages FTS if chunks haven't been indexed yet
         if not vector_rows and not fts_rows:
-            raw_params: list[Any] = [query, query]
+            raw_clauses: list[str] = []
+            raw_filter_params: list[Any] = []
             if chat_jid:
-                raw_params.append(chat_jid)
-            raw_params.append(top_k)
-            raw_filter = "AND m.chat_jid = %s" if chat_jid else ""
+                raw_clauses.append("m.chat_jid = %s")
+                raw_filter_params.append(chat_jid)
+            if account_id:
+                raw_clauses.append("m.account_id = %s")
+                raw_filter_params.append(account_id)
+            raw_filter = ("AND " + " AND ".join(raw_clauses)) if raw_clauses else ""
+            raw_params: list[Any] = [query, query, *raw_filter_params, top_k]
             raw_rows = conn.execute(
                 f"""
                 SELECT m.id AS chunk_id, m.message_type AS chunk_type, m.chat_jid,
@@ -218,9 +226,10 @@ def ask_vault(
     top_k: int = 5,
     synthesize: bool = True,
     chat_jid: str | None = None,
+    account_id: str | None = None,
 ) -> dict[str, Any]:
     ollama = OllamaClient(settings)
-    hits = hybrid_search(query=query, top_k=top_k, chat_jid=chat_jid, ollama=ollama)
+    hits = hybrid_search(query=query, top_k=top_k, chat_jid=chat_jid, account_id=account_id, ollama=ollama)
     answer = ""
     if synthesize and hits:
         formatted = [

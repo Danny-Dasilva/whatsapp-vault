@@ -100,6 +100,34 @@
     .sidebar-filter {
       padding: 8px 10px;
       border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .account-bar {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .account-bar select {
+      flex: 1;
+      background: var(--panel-hover);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      padding: 6px 8px;
+      font-size: 12px;
+    }
+    .acct-badge {
+      display: inline-block;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 10px;
+      background: #182229;
+      color: var(--accent);
+      border: 1px solid var(--border);
+      margin-left: 6px;
+      font-weight: 500;
     }
     .sidebar-filter input {
       width: 100%;
@@ -266,6 +294,7 @@
       <button type="submit">Ask AI</button>
     </form>
     <div class="stats-pill" id="statsPill">Loading...</div>
+    <button class="secondary" id="backupBtn" type="button" style="font-size:12px; padding:6px 10px;">Backup</button>
   </header>
 
   <section class="search-drawer" id="searchDrawer">
@@ -279,6 +308,12 @@
   <div class="layout" id="layout">
     <aside class="sidebar">
       <div class="sidebar-filter">
+        <div class="account-bar">
+          <select id="accountSelect" title="Filter by WhatsApp account">
+            <option value="">All Accounts</option>
+          </select>
+          <button id="addAccountBtn" type="button" style="padding:6px 10px; font-size:12px;">+ Account</button>
+        </div>
         <input id="chatFilter" type="search" placeholder="Filter chats..." />
       </div>
       <div class="chat-list" id="chatList"></div>
@@ -301,7 +336,7 @@
 
   <div class="qr-modal" id="qrModal">
     <div class="qr-card">
-      <h2>Link WhatsApp to Vault</h2>
+      <h2 id="qrTitle">Link WhatsApp to Vault</h2>
       <p>On your phone, open <strong>WhatsApp → Settings → Linked Devices → Link a Device</strong> and scan this code.</p>
       <div class="qr-frame">
         <img id="qrImg" alt="WhatsApp QR Code" />

@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class ConversationChunk:
+    account_id: str
     chat_jid: str
     chat_name: str
     first_message_id: int
@@ -69,6 +70,7 @@ def group_messages_into_chunks(
         body = "\n".join(render_message_line(m) for m in current)
         chunks.append(
             ConversationChunk(
+                account_id=str(first.get("account_id") or "default"),
                 chat_jid=first["chat_jid"],
                 chat_name=chat_name,
                 first_message_id=int(first["id"]),
@@ -185,7 +187,7 @@ class VaultIndexer:
         with get_conn() as conn:
             rows = conn.execute(
                 """
-                SELECT m.id, m.chat_jid, c.name AS chat_name, m.sender_jid, m.sender_name,
+                SELECT m.id, m.account_id, m.chat_jid, c.name AS chat_name, m.sender_jid, m.sender_name,
                        m.is_from_me, m.timestamp, m.message_type, m.body, m.caption, m.transcript
                 FROM messages m
                 JOIN chats c ON c.jid = m.chat_jid
@@ -208,14 +210,15 @@ class VaultIndexer:
                     conn.execute(
                         """
                         INSERT INTO search_chunks (
-                            chat_jid, chunk_type, first_message_id, last_message_id,
+                            account_id, chat_jid, chunk_type, first_message_id, last_message_id,
                             media_id, started_at, ended_at, content, embed_model, embedding
                         )
-                        VALUES (%s, 'conversation', %s, %s, NULL, %s, %s, %s, %s, %s::vector)
+                        VALUES (%s, %s, 'conversation', %s, %s, NULL, %s, %s, %s, %s, %s::vector)
                         ON CONFLICT (chunk_type, first_message_id, last_message_id, COALESCE(media_id, 0))
                         DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding
                         """,
                         (
+                            chunk.account_id,
                             chunk.chat_jid,
                             chunk.first_message_id,
                             chunk.last_message_id,
@@ -239,7 +242,7 @@ class VaultIndexer:
             with get_conn() as conn:
                 media_rows = conn.execute(
                     """
-                    SELECT med.id AS media_id, med.message_id, med.chat_jid, med.media_type,
+                    SELECT med.id AS media_id, med.account_id, med.message_id, med.chat_jid, med.media_type,
                            med.rel_path, med.file_name, m.timestamp, m.sender_name, m.is_from_me,
                            m.caption, m.transcript, c.name AS chat_name
                     FROM media med
@@ -263,14 +266,15 @@ class VaultIndexer:
                         conn.execute(
                             """
                             INSERT INTO search_chunks (
-                                chat_jid, chunk_type, first_message_id, last_message_id,
+                                account_id, chat_jid, chunk_type, first_message_id, last_message_id,
                                 media_id, started_at, ended_at, content, embed_model, embedding
                             )
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector)
                             ON CONFLICT (chunk_type, first_message_id, last_message_id, COALESCE(media_id, 0))
                             DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding
                             """,
                             (
+                                mrow["account_id"] or "default",
                                 mrow["chat_jid"],
                                 mrow["media_type"],
                                 mrow["message_id"],

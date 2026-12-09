@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,22 +30,53 @@ import (
 )
 
 type mediaJob struct {
+	session *AccountSession
 	msgID   int64
-	chatJID string
+	chatKey string
 	waMsgID string
 	ts      time.Time
 	desc    *MediaDescriptor
 }
 
-type App struct {
-	client     *whatsmeow.Client
-	store      *VaultStore
-	bot        *VaultBot
-	mediaDir   string
-	qrDir      string
-	maxMediaB  int64
-	nameCache  sync.Map // jid string -> friendly name
-	mediaQueue chan mediaJob
+type AccountStatusDTO struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	JID       string `json:"jid"`
+	Status    string `json:"status"`
+	QRCode    string `json:"qr_code,omitempty"`
+	HasQR     bool   `json:"has_qr"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+type AccountSession struct {
+	mgr       *AccountManager
+	accountID string
+	label     string
+	client    *whatsmeow.Client
+	bot       *VaultBot
+	nameCache sync.Map
+
+	mu        sync.RWMutex
+	status    string
+	qrCode    string
+	jid       string
+	updatedAt time.Time
+}
+
+type AccountManager struct {
+	container        *sqlstore.Container
+	store            *VaultStore
+	vaultAPIURL      string
+	mediaDir         string
+	qrDir            string
+	tailscaleBaseURL string
+	prefixes         []string
+	dedicatedGroup   string
+	maxMediaB        int64
+	mediaQueue       chan mediaJob
+
+	mu       sync.RWMutex
+	sessions map[string]*AccountSession
 }
 
 func main() {
@@ -51,6 +84,7 @@ func main() {
 
 	dsn := envOr("DATABASE_URL", "postgres://vault:change_me_strong_password@localhost:5432/whatsapp_vault?sslmode=disable")
 	vaultAPIURL := envOr("VAULT_API_URL", "http://localhost:8080")
+	adminAddr := envOr("ADMIN_ADDR", ":8090")
 	mediaDir := envOr("MEDIA_DIR", "./data/media")
 	qrDir := envOr("QR_DIR", "/data/qr")
 	tailscaleBaseURL := envOr("TAILSCALE_BASE_URL", "http://localhost:8080")
@@ -90,14 +124,6 @@ func main() {
 		log.Fatalf("init whatsmeow sqlstore: %v", err)
 	}
 
-	deviceStore, err := container.GetFirstDevice(ctx)
-	if err != nil {
-		log.Fatalf("get device store: %v", err)
-	}
-
-	clientLog := waLog.Stdout("Whatsmeow", "INFO", true)
-	client := whatsmeow.NewClient(deviceStore, clientLog)
-
 	var prefixes []string
 	for _, p := range strings.Split(prefixesRaw, ",") {
 		if trimmed := strings.TrimSpace(p); trimmed != "" {
@@ -105,76 +131,85 @@ func main() {
 		}
 	}
 
-	bot := NewVaultBot(client, vaultStore, vaultAPIURL, mediaDir, tailscaleBaseURL, prefixes, dedicatedGroup)
-	app := &App{
-		client:     client,
-		store:      vaultStore,
-		bot:        bot,
-		mediaDir:   mediaDir,
-		qrDir:      qrDir,
-		maxMediaB:  maxMediaMB * 1024 * 1024,
-		mediaQueue: make(chan mediaJob, 2000),
+	mgr := &AccountManager{
+		container:        container,
+		store:            vaultStore,
+		vaultAPIURL:      vaultAPIURL,
+		mediaDir:         mediaDir,
+		qrDir:            qrDir,
+		tailscaleBaseURL: tailscaleBaseURL,
+		prefixes:         prefixes,
+		dedicatedGroup:   dedicatedGroup,
+		maxMediaB:        maxMediaMB * 1024 * 1024,
+		mediaQueue:       make(chan mediaJob, 4000),
+		sessions:         make(map[string]*AccountSession),
 	}
-	app.startMediaWorkers(4)
+	mgr.startMediaWorkers(4)
 
-	client.AddEventHandler(app.handleEvent)
-	writeQRStatus(qrDir, "starting", "", "")
+	// Start internal multi-account management HTTP server for vault-api
+	go mgr.serveAdminHTTP(adminAddr)
 
-	if client.Store.ID == nil {
-		qrChan, _ := client.GetQRChannel(ctx)
-		if err := client.Connect(); err != nil {
-			log.Fatalf("connect whatsmeow: %v", err)
+	// Load ALL previously paired WhatsApp accounts simultaneously
+	devices, err := container.GetAllDevices(ctx)
+	if err != nil {
+		log.Fatalf("list whatsmeow devices: %v", err)
+	}
+
+	pairedCount := 0
+	for i, dev := range devices {
+		if dev.ID == nil {
+			continue
 		}
-		for evt := range qrChan {
-			switch evt.Event {
-			case "code":
-				log.Println("=== SCAN THIS QR CODE IN WHATSAPP -> SETTINGS -> LINKED DEVICES (or open http://localhost:8080) ===")
-				qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, os.Stdout)
-				writeQRStatus(qrDir, "qr", evt.Code, "")
-			case "success":
-				jidStr := ""
-				if client.Store.ID != nil {
-					jidStr = client.Store.ID.String()
-				}
-				writeQRStatus(qrDir, "connected", "", jidStr)
-				log.Printf("[qr] paired successfully as %s", jidStr)
-			case "timeout":
-				log.Println("[qr] QR code timed out; restarting bridge to generate a fresh QR...")
-				os.Exit(1)
-			default:
-				log.Printf("[qr] login event: %s", evt.Event)
+		jidStr := dev.ID.ToNonAD().String()
+		accountID := dev.ID.User
+		label := fmt.Sprintf("Account %d (%s)", i+1, dev.ID.User)
+		if existing, err := vaultStore.GetAccountByJID(ctx, jidStr); err == nil && existing != nil {
+			accountID = existing.ID
+			if existing.Label != "" {
+				label = existing.Label
 			}
+		} else if i == 0 {
+			// Keep backward-compatible 'default' account ID for the first legacy account
+			accountID = "default"
+			label = "Primary (" + dev.ID.User + ")"
 		}
-	} else {
-		if err := client.Connect(); err != nil {
-			log.Fatalf("connect whatsmeow: %v", err)
+		if _, err := mgr.attachDevice(accountID, label, dev); err != nil {
+			log.Printf("[bridge] failed to start account %s: %v", accountID, err)
+			continue
 		}
-		writeQRStatus(qrDir, "connected", "", client.Store.ID.String())
-		log.Printf("[bridge] connected as %s — archiving messages to %s", client.Store.ID.String(), mediaDir)
+		pairedCount++
+	}
+
+	// If no accounts are linked yet, automatically start the first QR pairing session
+	if pairedCount == 0 {
+		if _, err := mgr.StartNewPairing("Primary"); err != nil {
+			log.Fatalf("start initial pairing: %v", err)
+		}
 	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	<-sigCh
 	log.Println("[bridge] shutting down gracefully...")
-	client.Disconnect()
+	mgr.DisconnectAll()
 }
 
-func (a *App) startMediaWorkers(workers int) {
+func (m *AccountManager) startMediaWorkers(workers int) {
 	for i := 0; i < workers; i++ {
 		go func() {
-			for job := range a.mediaQueue {
+			for job := range m.mediaQueue {
 				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-				stored, err := DownloadAndSave(ctx, a.client, a.mediaDir, a.maxMediaB, job.chatJID, job.waMsgID, job.ts, job.desc)
+				stored, err := DownloadAndSave(ctx, job.session.client, m.mediaDir, m.maxMediaB, job.chatKey, job.waMsgID, job.ts, job.desc)
 				if err != nil {
-					log.Printf("[media] download skipped/failed for %s: %v", job.waMsgID, err)
+					log.Printf("[media:%s] download skipped/failed for %s: %v", job.session.accountID, job.waMsgID, err)
 					cancel()
 					continue
 				}
 				if stored != nil {
+					stored.AccountID = job.session.accountID
 					stored.MessageID = job.msgID
-					if _, serr := a.store.SaveMedia(ctx, *stored); serr != nil {
-						log.Printf("[media] db save failed for %s: %v", job.waMsgID, serr)
+					if _, serr := m.store.SaveMedia(ctx, *stored); serr != nil {
+						log.Printf("[media:%s] db save failed for %s: %v", job.session.accountID, job.waMsgID, serr)
 					}
 				}
 				cancel()
@@ -183,67 +218,360 @@ func (a *App) startMediaWorkers(workers int) {
 	}
 }
 
-func (a *App) enqueueMedia(job mediaJob) {
+func (m *AccountManager) enqueueMedia(job mediaJob) {
 	select {
-	case a.mediaQueue <- job:
+	case m.mediaQueue <- job:
 	default:
 		log.Printf("[media] queue full, skipping async download for %s", job.waMsgID)
 	}
 }
 
-func (a *App) handleEvent(rawEvt any) {
-	switch evt := rawEvt.(type) {
-	case *events.Message:
-		go a.handleLiveMessage(evt)
-	case *events.HistorySync:
-		go a.handleHistorySync(evt)
-	case *events.Connected:
-		jidStr := ""
-		if a.client.Store.ID != nil {
-			jidStr = a.client.Store.ID.String()
+func (m *AccountManager) attachDevice(accountID, label string, dev *store.Device) (*AccountSession, error) {
+	clientLog := waLog.Stdout("WA-"+accountID, "INFO", true)
+	client := whatsmeow.NewClient(dev, clientLog)
+	bot := NewVaultBot(client, m.store, m.vaultAPIURL, m.mediaDir, m.tailscaleBaseURL, m.prefixes, m.dedicatedGroup)
+
+	sess := &AccountSession{
+		mgr:       m,
+		accountID: accountID,
+		label:     label,
+		client:    client,
+		bot:       bot,
+		status:    "starting",
+		updatedAt: time.Now().UTC(),
+	}
+	if dev.ID != nil {
+		sess.jid = dev.ID.ToNonAD().String()
+	}
+
+	client.AddEventHandler(sess.handleEvent)
+
+	m.mu.Lock()
+	m.sessions[accountID] = sess
+	m.mu.Unlock()
+
+	_ = m.store.UpsertAccount(context.Background(), accountID, label, sess.jid, "starting")
+
+	if dev.ID == nil {
+		go sess.runQRPairing()
+	} else {
+		if err := client.Connect(); err != nil {
+			return nil, fmt.Errorf("connect %s: %w", accountID, err)
 		}
-		writeQRStatus(a.qrDir, "connected", "", jidStr)
-		log.Println("[bridge] WhatsApp session active and listening.")
-	case *events.LoggedOut:
-		log.Printf("[bridge] WhatsApp logged out (%v); clearing session and restarting for fresh QR...", evt.Reason)
-		_ = a.client.Store.Delete(context.Background())
-		writeQRStatus(a.qrDir, "starting", "", "")
-		os.Exit(1)
+		sess.setState("connected", "", dev.ID.ToNonAD().String())
+		log.Printf("[bridge:%s] connected as %s", accountID, dev.ID.String())
+	}
+	return sess, nil
+}
+
+// StartNewPairing creates a fresh whatsmeow device and opens a QR pairing channel for a new WhatsApp account.
+func (m *AccountManager) StartNewPairing(label string) (*AccountSession, error) {
+	m.mu.RLock()
+	hasAny := len(m.sessions) > 0
+	// Reuse an existing unpaired QR session if one is already waiting
+	for _, s := range m.sessions {
+		s.mu.RLock()
+		st := s.status
+		s.mu.RUnlock()
+		if st == "qr" || st == "starting" {
+			m.mu.RUnlock()
+			if strings.TrimSpace(label) != "" {
+				s.mu.Lock()
+				s.label = strings.TrimSpace(label)
+				s.mu.Unlock()
+			}
+			return s, nil
+		}
+	}
+	m.mu.RUnlock()
+
+	accountID := "default"
+	if hasAny {
+		accountID = fmt.Sprintf("acct-%d", time.Now().Unix())
+	}
+	cleanLabel := strings.TrimSpace(label)
+	if cleanLabel == "" {
+		if accountID == "default" {
+			cleanLabel = "Primary"
+		} else {
+			cleanLabel = "WhatsApp " + accountID[len(accountID)-4:]
+		}
+	}
+
+	dev := m.container.NewDevice()
+	return m.attachDevice(accountID, cleanLabel, dev)
+}
+
+func (m *AccountManager) RemoveAccount(accountID string) error {
+	m.mu.Lock()
+	sess, ok := m.sessions[accountID]
+	if ok {
+		delete(m.sessions, accountID)
+	}
+	m.mu.Unlock()
+
+	if !ok {
+		return fmt.Errorf("account %q not active", accountID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_ = sess.client.Logout(ctx)
+	sess.client.Disconnect()
+	_ = sess.client.Store.Delete(ctx)
+	_ = m.store.UpsertAccount(ctx, accountID, sess.label, sess.jid, "logged_out")
+	m.writeLegacyQRFile()
+	return nil
+}
+
+func (m *AccountManager) ListStatuses() []AccountStatusDTO {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]AccountStatusDTO, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		s.mu.RLock()
+		out = append(out, AccountStatusDTO{
+			ID:        s.accountID,
+			Label:     s.label,
+			JID:       s.jid,
+			Status:    s.status,
+			QRCode:    s.qrCode,
+			HasQR:     s.status == "qr" && s.qrCode != "",
+			UpdatedAt: s.updatedAt.Format(time.RFC3339),
+		})
+		s.mu.RUnlock()
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ID == "default" {
+			return true
+		}
+		if out[j].ID == "default" {
+			return false
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (m *AccountManager) DisconnectAll() {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, s := range m.sessions {
+		s.client.Disconnect()
 	}
 }
 
-func (a *App) handleLiveMessage(evt *events.Message) {
+// writeLegacyQRFile keeps /data/qr/status.json updated for backward-compatible /api/qr polling.
+func (m *AccountManager) writeLegacyQRFile() {
+	if m.qrDir == "" {
+		return
+	}
+	statuses := m.ListStatuses()
+	state, code, jid := "starting", "", ""
+	for _, st := range statuses {
+		if st.HasQR {
+			state, code, jid = "qr", st.QRCode, st.JID
+			break
+		}
+	}
+	if state != "qr" {
+		for _, st := range statuses {
+			if st.Status == "connected" {
+				state, jid = "connected", st.JID
+				break
+			}
+		}
+	}
+	writeQRStatus(m.qrDir, state, code, jid)
+}
+
+func (m *AccountManager) serveAdminHTTP(addr string) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/internal/accounts", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": m.ListStatuses()})
+		case http.MethodPost:
+			var body struct {
+				Label string `json:"label"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			sess, err := m.StartNewPairing(body.Label)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			// Give QR channel up to 3s to emit the first code
+			for i := 0; i < 15; i++ {
+				sess.mu.RLock()
+				hasQR := sess.status == "qr" && sess.qrCode != ""
+				sess.mu.RUnlock()
+				if hasQR {
+					break
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+			sess.mu.RLock()
+			dto := AccountStatusDTO{
+				ID:        sess.accountID,
+				Label:     sess.label,
+				JID:       sess.jid,
+				Status:    sess.status,
+				QRCode:    sess.qrCode,
+				HasQR:     sess.status == "qr" && sess.qrCode != "",
+				UpdatedAt: sess.updatedAt.Format(time.RFC3339),
+			}
+			sess.mu.RUnlock()
+			_ = json.NewEncoder(w).Encode(dto)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	})
+
+	mux.HandleFunc("/internal/accounts/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		id := strings.TrimPrefix(r.URL.Path, "/internal/accounts/")
+		if r.Method == http.MethodDelete && id != "" {
+			if err := m.RemoveAccount(id); err != nil {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"removed": id})
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	})
+
+	log.Printf("[bridge] multi-account admin API listening on %s", addr)
+	if err := http.ListenAndServe(addr, mux); err != nil {
+		log.Printf("[bridge] admin HTTP error: %v", err)
+	}
+}
+
+func (s *AccountSession) setState(status, qrCode, jid string) {
+	s.mu.Lock()
+	s.status = status
+	s.qrCode = qrCode
+	if jid != "" {
+		s.jid = jid
+	}
+	s.updatedAt = time.Now().UTC()
+	curJID := s.jid
+	curLabel := s.label
+	s.mu.Unlock()
+
+	_ = s.mgr.store.UpsertAccount(context.Background(), s.accountID, curLabel, curJID, status)
+	s.mgr.writeLegacyQRFile()
+}
+
+func (s *AccountSession) runQRPairing() {
+	for {
+		ctx := context.Background()
+		qrChan, err := s.client.GetQRChannel(ctx)
+		if err != nil {
+			log.Printf("[qr:%s] GetQRChannel error: %v", s.accountID, err)
+			return
+		}
+		if err := s.client.Connect(); err != nil {
+			log.Printf("[qr:%s] connect error: %v", s.accountID, err)
+			time.Sleep(5 * time.Second)
+			continue
+		}
+		paired := false
+		for evt := range qrChan {
+			switch evt.Event {
+			case "code":
+				log.Printf("[qr:%s] === SCAN QR CODE FOR '%s' IN WHATSAPP -> LINKED DEVICES ===", s.accountID, s.label)
+				qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, os.Stdout)
+				s.setState("qr", evt.Code, "")
+			case "success":
+				jidStr := ""
+				if s.client.Store.ID != nil {
+					jidStr = s.client.Store.ID.ToNonAD().String()
+				}
+				s.setState("connected", "", jidStr)
+				log.Printf("[qr:%s] paired '%s' successfully as %s", s.accountID, s.label, jidStr)
+				paired = true
+			case "timeout":
+				log.Printf("[qr:%s] QR timed out; generating fresh QR...", s.accountID)
+			default:
+				log.Printf("[qr:%s] event: %s", s.accountID, evt.Event)
+			}
+		}
+		if paired {
+			return
+		}
+		// Keep regenerating fresh QR only if this session is still registered
+		s.mgr.mu.RLock()
+		_, stillActive := s.mgr.sessions[s.accountID]
+		s.mgr.mu.RUnlock()
+		if !stillActive {
+			return
+		}
+		s.client.Disconnect()
+		time.Sleep(2 * time.Second)
+	}
+}
+
+func (s *AccountSession) handleEvent(rawEvt any) {
+	switch evt := rawEvt.(type) {
+	case *events.Message:
+		go s.handleLiveMessage(evt)
+	case *events.HistorySync:
+		go s.handleHistorySync(evt)
+	case *events.Connected:
+		jidStr := ""
+		if s.client.Store.ID != nil {
+			jidStr = s.client.Store.ID.ToNonAD().String()
+		}
+		s.setState("connected", "", jidStr)
+		log.Printf("[bridge:%s] WhatsApp session active (%s).", s.accountID, jidStr)
+	case *events.LoggedOut:
+		log.Printf("[bridge:%s] WhatsApp logged out (%v); clearing session for re-pair.", s.accountID, evt.Reason)
+		_ = s.client.Store.Delete(context.Background())
+		s.setState("logged_out", "", "")
+		s.mgr.mu.Lock()
+		delete(s.mgr.sessions, s.accountID)
+		remaining := len(s.mgr.sessions)
+		s.mgr.mu.Unlock()
+		if remaining == 0 {
+			_, _ = s.mgr.StartNewPairing(s.label)
+		}
+	}
+}
+
+func (s *AccountSession) handleLiveMessage(evt *events.Message) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
-	// Record remote revocations without deleting your local vault copy
+	rawChatJID := evt.Info.Chat.ToNonAD()
+	chatKey := MakeChatKey(s.accountID, rawChatJID.String())
+
 	if protoMsg := evt.Message.GetProtocolMessage(); protoMsg != nil {
 		if key := protoMsg.GetKey(); key != nil && key.GetID() != "" {
-			_ = a.store.MarkDeletedRemotely(ctx, evt.Info.Chat.ToNonAD().String(), key.GetID())
+			_ = s.mgr.store.MarkDeletedRemotely(ctx, chatKey, key.GetID())
 		}
 		return
 	}
 
-	chatJID := evt.Info.Chat.ToNonAD()
 	senderJID := evt.Info.Sender.ToNonAD()
-	chatName := a.resolveChatName(ctx, chatJID, evt.Info.PushName, evt.Info.IsFromMe)
-	senderName := a.resolveSenderName(ctx, senderJID, evt.Info.PushName, evt.Info.IsFromMe)
+	chatName := s.resolveChatName(ctx, rawChatJID, evt.Info.PushName, evt.Info.IsFromMe)
+	senderName := s.resolveSenderName(ctx, senderJID, evt.Info.PushName, evt.Info.IsFromMe)
 
 	msgType, body, caption, quotedID := extractMessageText(evt.Message)
 
-	// Avoid archiving the bot's own Vault replies as user history
-	if a.bot.isOwnBotEcho(evt.Info.ID, body) {
+	if s.bot.isOwnBotEcho(evt.Info.ID, body) {
 		return
 	}
-
-	// Check if this is an Option C query inside "Message Yourself" or the dedicated Vault group
-	if a.bot.MaybeHandleCommand(ctx, chatJID, chatName, evt.Info.IsFromMe, evt.Info.ID, body) {
+	if s.bot.MaybeHandleCommand(ctx, rawChatJID, chatName, evt.Info.IsFromMe, evt.Info.ID, body) {
 		return
 	}
 
 	mediaDesc := ExtractMedia(evt.Message)
 	if body == "" && caption == "" && mediaDesc == nil {
-		return // skip empty protocol/reaction-only stubs
+		return
 	}
 
 	ts := evt.Info.Timestamp
@@ -251,11 +579,13 @@ func (a *App) handleLiveMessage(evt *events.Message) {
 		ts = time.Now().UTC()
 	}
 
-	msgID, err := a.store.SaveMessage(ctx, StoredMessage{
+	msgID, err := s.mgr.store.SaveMessage(ctx, StoredMessage{
+		AccountID:   s.accountID,
 		WAMessageID: evt.Info.ID,
-		ChatJID:     chatJID.String(),
+		ChatKey:     chatKey,
+		RawChatJID:  rawChatJID.String(),
 		ChatName:    chatName,
-		IsGroup:     chatJID.Server == types.GroupServer,
+		IsGroup:     rawChatJID.Server == types.GroupServer,
 		SenderJID:   senderJID.String(),
 		SenderName:  senderName,
 		IsFromMe:    evt.Info.IsFromMe,
@@ -267,14 +597,15 @@ func (a *App) handleLiveMessage(evt *events.Message) {
 		Source:      "live",
 	})
 	if err != nil {
-		log.Printf("[archive] save live message failed: %v", err)
+		log.Printf("[archive:%s] save live message failed: %v", s.accountID, err)
 		return
 	}
 
 	if mediaDesc != nil {
-		a.enqueueMedia(mediaJob{
+		s.mgr.enqueueMedia(mediaJob{
+			session: s,
 			msgID:   msgID,
-			chatJID: chatJID.String(),
+			chatKey: chatKey,
 			waMsgID: evt.Info.ID,
 			ts:      ts,
 			desc:    mediaDesc,
@@ -282,31 +613,32 @@ func (a *App) handleLiveMessage(evt *events.Message) {
 	}
 }
 
-func (a *App) handleHistorySync(evt *events.HistorySync) {
+func (s *AccountSession) handleHistorySync(evt *events.HistorySync) {
 	if evt.Data == nil {
 		return
 	}
 	convs := evt.Data.GetConversations()
-	log.Printf("[history] receiving sync batch (%s): %d conversations", evt.Data.GetSyncType().String(), len(convs))
+	log.Printf("[history:%s] receiving sync batch (%s): %d conversations", s.accountID, evt.Data.GetSyncType().String(), len(convs))
 
 	saved := 0
 	failed := 0
 	for _, conv := range convs {
-		chatJID, err := types.ParseJID(conv.GetID())
+		rawChatJID, err := types.ParseJID(conv.GetID())
 		if err != nil {
 			continue
 		}
-		chatJID = chatJID.ToNonAD()
+		rawChatJID = rawChatJID.ToNonAD()
+		chatKey := MakeChatKey(s.accountID, rawChatJID.String())
 		chatName := strings.TrimSpace(conv.GetName())
 		if chatName == "" {
-			chatName = a.resolveLocalContactName(chatJID)
+			chatName = s.resolveLocalContactName(rawChatJID)
 		}
 
 		for _, hist := range conv.GetMessages() {
 			if hist.GetMessage() == nil {
 				continue
 			}
-			parsed, err := a.client.ParseWebMessage(chatJID, hist.GetMessage())
+			parsed, err := s.client.ParseWebMessage(rawChatJID, hist.GetMessage())
 			if err != nil || parsed == nil || parsed.Message == nil {
 				continue
 			}
@@ -322,15 +654,15 @@ func (a *App) handleHistorySync(evt *events.HistorySync) {
 			if !parsed.Info.IsFromMe {
 				senderName = strings.TrimSpace(parsed.Info.PushName)
 				if senderName == "" {
-					senderName = a.resolveLocalContactName(senderJID)
+					senderName = s.resolveLocalContactName(senderJID)
 				}
 			}
-			if chatName == "" && !parsed.Info.IsFromMe && strings.TrimSpace(parsed.Info.PushName) != "" && chatJID.Server != types.GroupServer {
+			if chatName == "" && !parsed.Info.IsFromMe && strings.TrimSpace(parsed.Info.PushName) != "" && rawChatJID.Server != types.GroupServer {
 				chatName = strings.TrimSpace(parsed.Info.PushName)
 			}
 			effectiveChatName := chatName
 			if effectiveChatName == "" {
-				effectiveChatName = chatJID.User
+				effectiveChatName = rawChatJID.User
 			}
 
 			ts := parsed.Info.Timestamp.UTC()
@@ -338,11 +670,13 @@ func (a *App) handleHistorySync(evt *events.HistorySync) {
 				ts = time.Now().UTC()
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			msgID, err := a.store.SaveMessage(ctx, StoredMessage{
+			msgID, err := s.mgr.store.SaveMessage(ctx, StoredMessage{
+				AccountID:   s.accountID,
 				WAMessageID: parsed.Info.ID,
-				ChatJID:     chatJID.String(),
+				ChatKey:     chatKey,
+				RawChatJID:  rawChatJID.String(),
 				ChatName:    effectiveChatName,
-				IsGroup:     chatJID.Server == types.GroupServer,
+				IsGroup:     rawChatJID.Server == types.GroupServer,
 				SenderJID:   senderJID.String(),
 				SenderName:  senderName,
 				IsFromMe:    parsed.Info.IsFromMe,
@@ -357,15 +691,16 @@ func (a *App) handleHistorySync(evt *events.HistorySync) {
 			if err != nil {
 				failed++
 				if failed <= 5 {
-					log.Printf("[history] save error (%s/%s): %v", chatJID.String(), parsed.Info.ID, err)
+					log.Printf("[history:%s] save error (%s/%s): %v", s.accountID, chatKey, parsed.Info.ID, err)
 				}
 				continue
 			}
 			saved++
 			if mediaDesc != nil {
-				a.enqueueMedia(mediaJob{
+				s.mgr.enqueueMedia(mediaJob{
+					session: s,
 					msgID:   msgID,
-					chatJID: chatJID.String(),
+					chatKey: chatKey,
 					waMsgID: parsed.Info.ID,
 					ts:      ts,
 					desc:    mediaDesc,
@@ -373,14 +708,13 @@ func (a *App) handleHistorySync(evt *events.HistorySync) {
 			}
 		}
 	}
-	log.Printf("[history] archived %d messages from sync batch (errors=%d)", saved, failed)
+	log.Printf("[history:%s] archived %d messages from sync batch (errors=%d)", s.accountID, saved, failed)
 }
 
-// resolveLocalContactName checks only the local whatsmeow contact store (never blocks on network).
-func (a *App) resolveLocalContactName(jid types.JID) string {
+func (s *AccountSession) resolveLocalContactName(jid types.JID) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if contact, err := a.client.Store.Contacts.GetContact(ctx, jid); err == nil {
+	if contact, err := s.client.Store.Contacts.GetContact(ctx, jid); err == nil {
 		for _, candidate := range []string{contact.FullName, contact.FirstName, contact.BusinessName, contact.PushName} {
 			if strings.TrimSpace(candidate) != "" {
 				return strings.TrimSpace(candidate)
@@ -390,43 +724,43 @@ func (a *App) resolveLocalContactName(jid types.JID) string {
 	return jid.User
 }
 
-func (a *App) resolveChatName(ctx context.Context, chatJID types.JID, pushName string, isFromMe bool) string {
+func (s *AccountSession) resolveChatName(ctx context.Context, chatJID types.JID, pushName string, isFromMe bool) string {
 	key := chatJID.String()
-	if cached, ok := a.nameCache.Load(key); ok {
-		if s, ok := cached.(string); ok && s != "" {
-			return s
+	if cached, ok := s.nameCache.Load(key); ok {
+		if str, ok := cached.(string); ok && str != "" {
+			return str
 		}
 	}
 	if chatJID.Server == types.GroupServer {
-		if info, err := a.client.GetGroupInfo(ctx, chatJID); err == nil && info.Name != "" {
-			a.nameCache.Store(key, info.Name)
+		if info, err := s.client.GetGroupInfo(ctx, chatJID); err == nil && info.Name != "" {
+			s.nameCache.Store(key, info.Name)
 			return info.Name
 		}
 	} else {
-		if contact, err := a.client.Store.Contacts.GetContact(ctx, chatJID); err == nil {
+		if contact, err := s.client.Store.Contacts.GetContact(ctx, chatJID); err == nil {
 			for _, candidate := range []string{contact.FullName, contact.FirstName, contact.BusinessName, contact.PushName} {
 				if strings.TrimSpace(candidate) != "" {
-					a.nameCache.Store(key, candidate)
+					s.nameCache.Store(key, candidate)
 					return candidate
 				}
 			}
 		}
 		if !isFromMe && strings.TrimSpace(pushName) != "" {
-			a.nameCache.Store(key, pushName)
+			s.nameCache.Store(key, pushName)
 			return pushName
 		}
 	}
 	return chatJID.User
 }
 
-func (a *App) resolveSenderName(ctx context.Context, senderJID types.JID, pushName string, isFromMe bool) string {
+func (s *AccountSession) resolveSenderName(ctx context.Context, senderJID types.JID, pushName string, isFromMe bool) string {
 	if isFromMe {
 		return "Me"
 	}
 	if strings.TrimSpace(pushName) != "" {
 		return pushName
 	}
-	if contact, err := a.client.Store.Contacts.GetContact(ctx, senderJID); err == nil {
+	if contact, err := s.client.Store.Contacts.GetContact(ctx, senderJID); err == nil {
 		for _, candidate := range []string{contact.FullName, contact.FirstName, contact.PushName} {
 			if strings.TrimSpace(candidate) != "" {
 				return candidate
@@ -440,7 +774,6 @@ func extractMessageText(m *waE2E.Message) (msgType, body, caption, quotedID stri
 	if m == nil {
 		return "other", "", "", ""
 	}
-	// Unwrap ephemeral / view-once containers
 	if ep := m.GetEphemeralMessage(); ep != nil && ep.GetMessage() != nil {
 		return extractMessageText(ep.GetMessage())
 	}

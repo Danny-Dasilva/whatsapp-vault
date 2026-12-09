@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import logging
 from typing import Iterator
 
 from psycopg.rows import dict_row
@@ -6,7 +7,31 @@ from psycopg_pool import ConnectionPool
 
 from .config import settings
 
+logger = logging.getLogger(__name__)
 _pool: ConnectionPool | None = None
+
+# Idempotent migrations executed automatically on every startup so auto-updates
+# cleanly upgrade existing PostgreSQL volumes without manual SQL.
+AUTO_MIGRATIONS = [
+    """
+    CREATE TABLE IF NOT EXISTS accounts (
+        id          TEXT PRIMARY KEY,
+        label       TEXT NOT NULL DEFAULT '',
+        jid         TEXT NOT NULL DEFAULT '',
+        status      TEXT NOT NULL DEFAULT 'starting',
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    """,
+    "ALTER TABLE chats ADD COLUMN IF NOT EXISTS account_id TEXT NOT NULL DEFAULT 'default';",
+    "ALTER TABLE chats ADD COLUMN IF NOT EXISTS raw_jid TEXT NOT NULL DEFAULT '';",
+    "UPDATE chats SET raw_jid = jid WHERE raw_jid = '';",
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS account_id TEXT NOT NULL DEFAULT 'default';",
+    "ALTER TABLE media ADD COLUMN IF NOT EXISTS account_id TEXT NOT NULL DEFAULT 'default';",
+    "ALTER TABLE search_chunks ADD COLUMN IF NOT EXISTS account_id TEXT NOT NULL DEFAULT 'default';",
+    "CREATE INDEX IF NOT EXISTS idx_chats_account ON chats (account_id, last_message_at DESC NULLS LAST);",
+    "CREATE INDEX IF NOT EXISTS idx_messages_account_ts ON messages (account_id, timestamp DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_chunks_account_time ON search_chunks (account_id, started_at DESC);",
+]
 
 
 def init_pool() -> ConnectionPool:
@@ -20,6 +45,15 @@ def init_pool() -> ConnectionPool:
             open=True,
         )
     return _pool
+
+
+def ensure_schema() -> None:
+    """Run idempotent schema upgrades automatically on boot (safe across auto-updates)."""
+    with get_conn() as conn:
+        for stmt in AUTO_MIGRATIONS:
+            conn.execute(stmt)
+        conn.commit()
+    logger.info("Database schema verified/migrated.")
 
 
 def close_pool() -> None:

@@ -91,6 +91,29 @@ func ensureDockerRunning(onStatus func(string)) error {
 	return fmt.Errorf("Docker Desktop is not running. Start Docker Desktop and reopen WhatsApp Vault.")
 }
 
+func isAutoUpdateEnabled(installDir string) bool {
+	raw, err := os.ReadFile(filepath.Join(installDir, ".env"))
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "AUTO_UPDATE=") {
+			val := strings.TrimSpace(strings.TrimPrefix(line, "AUTO_UPDATE="))
+			return !strings.EqualFold(val, "false") && val != "0"
+		}
+	}
+	return true
+}
+
+func triggerPreUpdateBackup() {
+	client := &http.Client{Timeout: 45 * time.Second}
+	resp, err := client.Post(vaultLocalURL+"/api/backups", "application/json", nil)
+	if err == nil {
+		resp.Body.Close()
+	}
+}
+
 func runComposeUp(installDir string) error {
 	if !fileExists(filepath.Join(installDir, "docker-compose.yml")) {
 		return fmt.Errorf("docker-compose.yml not found in %s", installDir)
@@ -102,14 +125,14 @@ func runComposeUp(installDir string) error {
 	pullCmd.Dir = installDir
 	_ = pullCmd.Run()
 
-	upArgs := append(append([]string{"compose"}, composeFiles...), "up", "-d", "--no-build")
+	upArgs := append(append([]string{"compose"}, composeFiles...), "up", "-d", "--no-build", "--remove-orphans")
 	upCmd := hiddenCmd("docker", upArgs...)
 	upCmd.Dir = installDir
 	if err := upCmd.Run(); err == nil {
 		return nil
 	}
 
-	buildArgs := append(append([]string{"compose"}, composeFiles...), "up", "-d", "--build")
+	buildArgs := append(append([]string{"compose"}, composeFiles...), "up", "-d", "--build", "--remove-orphans")
 	buildCmd := hiddenCmd("docker", buildArgs...)
 	buildCmd.Dir = installDir
 	if err := buildCmd.Run(); err == nil {
@@ -118,7 +141,7 @@ func runComposeUp(installDir string) error {
 
 	// Fallback to CPU-only if GPU reservation fails
 	if len(composeFiles) > 2 {
-		cpuCmd := hiddenCmd("docker", "compose", "-f", "docker-compose.yml", "up", "-d", "--build")
+		cpuCmd := hiddenCmd("docker", "compose", "-f", "docker-compose.yml", "up", "-d", "--build", "--remove-orphans")
 		cpuCmd.Dir = installDir
 		return cpuCmd.Run()
 	}

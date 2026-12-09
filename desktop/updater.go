@@ -183,7 +183,11 @@ func ApplyUpdate(installDir string, info UpdateInfo, onProgress func(string)) er
 		return fmt.Errorf("copy updated files: %w", err)
 	}
 
-	// Refresh Docker backend containers to match the new release
+	// Snapshot database before applying update (safe rollback point)
+	onProgress("Creating pre-update database backup...")
+	triggerPreUpdateBackup()
+
+	// Refresh Docker backend containers (including any new containers in docker-compose.yml)
 	onProgress("Updating Docker backend containers...")
 	_ = runComposeUp(installDir)
 

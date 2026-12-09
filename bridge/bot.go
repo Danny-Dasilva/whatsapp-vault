@@ -208,12 +208,13 @@ func (b *VaultBot) execute(ctx context.Context, chatJID types.JID, cmd, arg stri
 		mb := float64(st.MediaBytes) / (1024 * 1024)
 		b.sendReply(ctx, chatJID, fmt.Sprintf(
 			"%s — Backup Stats\n"+
+				"• Linked Accounts: *%d*\n"+
 				"• Chats: *%d*\n"+
 				"• Messages: *%d* (%s → %s)\n"+
 				"• Archived Media: *%d* files (%.1f MB)\n"+
 				"• AI Indexed Chunks: *%d*\n"+
 				"• Browse over Tailscale: %s",
-			botReplyTag, st.Chats, st.Messages, oldest, newest,
+			botReplyTag, st.Accounts, st.Chats, st.Messages, oldest, newest,
 			st.MediaFiles, mb, st.IndexedChunks, b.tailscaleBaseURL,
 		))
 		return nil

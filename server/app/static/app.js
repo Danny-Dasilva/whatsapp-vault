@@ -1,4 +1,7 @@
 const state = {
+  accounts: [],
+  selectedAccountId: "",
+  pairingAccountId: "",
   chats: [],
   activeChat: null,
   oldestLoadedId: null,
@@ -8,6 +11,9 @@ const els = {
   layout: document.getElementById("layout"),
   chatList: document.getElementById("chatList"),
   chatFilter: document.getElementById("chatFilter"),
+  accountSelect: document.getElementById("accountSelect"),
+  addAccountBtn: document.getElementById("addAccountBtn"),
+  backupBtn: document.getElementById("backupBtn"),
   threadTitle: document.getElementById("threadTitle"),
   threadBody: document.getElementById("threadBody"),
   backBtn: document.getElementById("backBtn"),
@@ -19,6 +25,7 @@ const els = {
   searchContent: document.getElementById("searchContent"),
   closeSearch: document.getElementById("closeSearch"),
   qrModal: document.getElementById("qrModal"),
+  qrTitle: document.getElementById("qrTitle"),
   qrImg: document.getElementById("qrImg"),
   qrStatusText: document.getElementById("qrStatusText"),
   dismissQrBtn: document.getElementById("dismissQrBtn"),
@@ -55,22 +62,43 @@ async function loadStats() {
   }
 }
 
+async function loadAccounts() {
+  try {
+    const res = await fetch("/api/accounts", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    state.accounts = data.accounts || [];
+    const cur = state.selectedAccountId;
+    els.accountSelect.innerHTML =
+      `<option value="">All Accounts (${state.accounts.length})</option>` +
+      state.accounts.map((a) => {
+        const dot = a.status === "connected" ? "●" : "○";
+        return `<option value="${escapeHtml(a.id)}">${dot} ${escapeHtml(a.label || a.id)}</option>`;
+      }).join("");
+    els.accountSelect.value = cur;
+  } catch {}
+}
+
 async function loadChats(query = "") {
-  const url = query ? `/api/chats?q=${encodeURIComponent(query)}` : "/api/chats";
-  const res = await fetch(url);
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (state.selectedAccountId) params.set("account_id", state.selectedAccountId);
+  const qs = params.toString();
+  const res = await fetch(qs ? `/api/chats?${qs}` : "/api/chats");
   state.chats = await res.json();
   renderChatList();
 }
 
 function renderChatList() {
   if (!state.chats.length) {
-    els.chatList.innerHTML = `<div class="empty-state">No chats archived yet. Scan the bridge QR code or run import_history.py.</div>`;
+    els.chatList.innerHTML = `<div class="empty-state">No chats archived yet. Click <strong>+ Account</strong> to link a WhatsApp account or run import.bat.</div>`;
     return;
   }
+  const showAcctBadge = !state.selectedAccountId && state.accounts.length > 1;
   els.chatList.innerHTML = state.chats.map((c) => `
     <div class="chat-item ${state.activeChat === c.jid ? "active" : ""}" data-jid="${escapeHtml(c.jid)}">
       <div class="chat-title">
-        <span>${escapeHtml(c.name)}</span>
+        <span>${escapeHtml(c.name)}${showAcctBadge ? `<span class="acct-badge">${escapeHtml(c.account_label || c.account_id)}</span>` : ""}</span>
         <span style="font-size:11px; color:var(--muted);">${c.message_count}</span>
       </div>
       <div class="chat-meta">${formatTime(c.last_message_at)}</div>
@@ -165,10 +193,12 @@ async function runAISearch(e) {
   els.searchContent.innerHTML = `<div style="color:var(--muted); font-size:13px;">Searching local EmbeddingGemma 2 index...</div>`;
 
   try {
+    const body = { query: q, top_k: 8, synthesize: true };
+    if (state.selectedAccountId) body.account_id = state.selectedAccountId;
     const res = await fetch("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: q, top_k: 8, synthesize: true }),
+      body: JSON.stringify(body),
     });
     const data = await res.json();
     let html = "";
@@ -202,35 +232,91 @@ els.closeSearch.addEventListener("click", () => els.searchDrawer.classList.remov
 els.backBtn.addEventListener("click", () => els.layout.classList.remove("viewing-chat"));
 els.loadOlderBtn.addEventListener("click", loadOlderMessages);
 els.chatFilter.addEventListener("input", () => loadChats(els.chatFilter.value));
+els.accountSelect.addEventListener("change", () => {
+  state.selectedAccountId = els.accountSelect.value;
+  loadChats(els.chatFilter.value);
+});
+els.addAccountBtn.addEventListener("click", async () => {
+  const label = window.prompt("Name for this WhatsApp account (e.g. Personal, Work, Jessi):", "");
+  if (label === null) return;
+  try {
+    const res = await fetch("/api/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: label.trim() }),
+    });
+    if (!res.ok) throw new Error("Failed to start new pairing session");
+    const acc = await res.json();
+    state.pairingAccountId = acc.id;
+    qrDismissed = false;
+    lastQrUpdated = "";
+    els.qrTitle.textContent = `Link WhatsApp: ${acc.label || acc.id}`;
+    els.qrModal.classList.add("open");
+    await pollQrStatus();
+  } catch (err) {
+    alert(err.message);
+  }
+});
+els.backupBtn.addEventListener("click", async () => {
+  els.backupBtn.disabled = true;
+  els.backupBtn.textContent = "Backing up...";
+  try {
+    const res = await fetch("/api/backups", { method: "POST" });
+    if (!res.ok) throw new Error("Backup failed");
+    const b = await res.json();
+    const kb = Math.max(1, Math.round((b.size_bytes || 0) / 1024));
+    els.backupBtn.textContent = `Saved (${kb} KB)`;
+    setTimeout(() => { els.backupBtn.textContent = "Backup"; els.backupBtn.disabled = false; }, 3500);
+  } catch {
+    els.backupBtn.textContent = "Backup failed";
+    setTimeout(() => { els.backupBtn.textContent = "Backup"; els.backupBtn.disabled = false; }, 3000);
+  }
+});
 els.dismissQrBtn.addEventListener("click", () => {
   qrDismissed = true;
+  state.pairingAccountId = "";
   els.qrModal.classList.remove("open");
 });
 
 async function pollQrStatus() {
   try {
-    const res = await fetch("/api/qr", { cache: "no-store" });
-    if (!res.ok) return;
-    const st = await res.json();
-    if (st.state === "connected") {
-      const wasOpen = els.qrModal.classList.contains("open");
-      els.qrModal.classList.remove("open");
-      if (qrPollTimer) {
-        clearInterval(qrPollTimer);
-        qrPollTimer = null;
-      }
-      if (wasOpen) {
-        await Promise.all([loadStats(), loadChats()]);
+    await loadAccounts();
+    const pending = state.pairingAccountId
+      ? state.accounts.find((a) => a.id === state.pairingAccountId)
+      : state.accounts.find((a) => a.has_qr);
+
+    if (pending && pending.has_qr && !qrDismissed) {
+      els.qrTitle.textContent = `Link WhatsApp: ${pending.label || pending.id}`;
+      els.qrModal.classList.add("open");
+      if (pending.updated_at !== lastQrUpdated) {
+        lastQrUpdated = pending.updated_at;
+        els.qrImg.src = `/api/accounts/${encodeURIComponent(pending.id)}/qr.svg?t=${encodeURIComponent(pending.updated_at || Date.now())}`;
+        els.qrStatusText.textContent = "QR refreshes automatically — scan with WhatsApp.";
       }
       return;
     }
-    if (st.state === "qr" && st.has_qr && !qrDismissed) {
-      els.qrModal.classList.add("open");
-      if (st.updated_at !== lastQrUpdated) {
-        lastQrUpdated = st.updated_at;
-        els.qrImg.src = `/api/qr.svg?t=${encodeURIComponent(st.updated_at || Date.now())}`;
-        els.qrStatusText.textContent = "QR refreshes automatically — scan with WhatsApp.";
+
+    if (state.pairingAccountId && pending && pending.status === "connected") {
+      state.pairingAccountId = "";
+      els.qrModal.classList.remove("open");
+      await Promise.all([loadStats(), loadChats(els.chatFilter.value)]);
+      return;
+    }
+
+    // Fallback check when no accounts exist yet
+    if (state.accounts.length === 0) {
+      const res = await fetch("/api/qr", { cache: "no-store" });
+      if (!res.ok) return;
+      const st = await res.json();
+      if (st.state === "qr" && st.has_qr && !qrDismissed) {
+        els.qrModal.classList.add("open");
+        if (st.updated_at !== lastQrUpdated) {
+          lastQrUpdated = st.updated_at;
+          els.qrImg.src = `/api/qr.svg?t=${encodeURIComponent(st.updated_at || Date.now())}`;
+        }
       }
+    } else if (!state.pairingAccountId && !pending) {
+      els.qrModal.classList.remove("open");
     }
   } catch {
     // Ignore transient startup poll errors
@@ -238,7 +324,7 @@ async function pollQrStatus() {
 }
 
 async function boot() {
-  await Promise.all([loadStats(), loadChats(), pollQrStatus()]);
+  await Promise.all([loadStats(), loadAccounts(), loadChats(), pollQrStatus()]);
   qrPollTimer = setInterval(pollQrStatus, 3000);
   // Keep stats and chat list fresh automatically as WhatsApp pushes history sync batches
   setInterval(() => {
