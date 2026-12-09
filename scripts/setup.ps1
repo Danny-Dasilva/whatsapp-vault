@@ -197,19 +197,26 @@ if (-not (Test-Path ".env")) {
     }
 }
 
-# 5. Pull images with LIVE progress bars (Ollama + Postgres are ~4 GB on first install!)
+# 5. Pull images with LIVE progress bars; if GHCR is private, build fresh from bundled source
 Write-Host "`n[i] Downloading Docker images (first run pulls ~4 GB for Ollama + Postgres; progress shown below)..." -ForegroundColor Cyan
-& docker compose @composeFiles pull --ignore-pull-failures
+& docker compose @composeFiles pull
+$pullOk = ($LASTEXITCODE -eq 0)
 
 Write-Host "`n[i] Starting WhatsApp Vault containers..." -ForegroundColor Cyan
-& docker compose @composeFiles up -d --no-build
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "`n[i] Prebuilt app images not available locally - building from bundled source (~1-2 min)..." -ForegroundColor Yellow
-    & docker compose @composeFiles up -d --build
+if ($pullOk) {
+    & docker compose @composeFiles up -d --no-build --remove-orphans
+    $upOk = ($LASTEXITCODE -eq 0)
+} else {
+    $upOk = $false
+}
+
+if (-not $upOk) {
+    Write-Host "`n[i] Building latest app containers from bundled source (~1-2 min)..." -ForegroundColor Yellow
+    & docker compose @composeFiles up -d --build --remove-orphans
     if ($LASTEXITCODE -ne 0 -and $composeFiles.Count -gt 2) {
         Write-Host "`n[!] NVIDIA GPU passthrough failed in Docker - retrying in CPU mode..." -ForegroundColor Yellow
         $composeFiles = @("-f", "docker-compose.yml")
-        & docker compose @composeFiles up -d --build
+        & docker compose @composeFiles up -d --build --remove-orphans
     }
     if ($LASTEXITCODE -ne 0) {
         Write-Host "`n[ERROR] Docker Compose failed to start (exit code $LASTEXITCODE)." -ForegroundColor Red
@@ -219,13 +226,14 @@ if ($LASTEXITCODE -ne 0) {
     }
 }
 
-# 6. Auto-discover containerized Tailscale HTTPS URL + IP and wire deep-links
+# 6. Auto-discover containerized Tailscale URLs, configure HTTP + HTTPS Serve, and wire deep-links
 $tsUrl = ""
 $tsIpUrl = ""
+$tsHttpsOk = $false
 $envNow = Get-Content ".env" -Raw
 if ($envNow -match "(?m)^COMPOSE_PROFILES=.*tailscale") {
     Write-Host "`n[i] Waiting for Tailscale container to join your tailnet..." -ForegroundColor Cyan
-    for ($i = 0; $i -lt 25; $i++) {
+    for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Seconds 2
         try {
             $rawStatus = & docker exec wa-vault-tailscale tailscale status --json 2>$null
@@ -245,17 +253,37 @@ if ($envNow -match "(?m)^COMPOSE_PROFILES=.*tailscale") {
         }
     }
 
-    if ($tsUrl) {
-        $envNow = $envNow -replace "(?m)^TAILSCALE_BASE_URL=.*$", "TAILSCALE_BASE_URL=$tsUrl"
+    if ($tsUrl -or $tsIpUrl) {
+        # Ensure HTTP :80 works even when HTTPS Certificates are disabled in Tailscale Admin,
+        # and also enable HTTPS :443 when Tailscale HTTPS Certificates are turned on.
+        Write-Host "[i] Configuring Tailscale Serve routing..." -ForegroundColor Cyan
+        $null = Invoke-Quiet -FilePath "docker" -ArgumentList @("exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--http=80", "http://127.0.0.1:8080")
+        $tsHttpsOk = Invoke-Quiet -FilePath "docker" -ArgumentList @("exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--https=443", "http://127.0.0.1:8080")
+
+        $effectiveUrl = if ($tsHttpsOk -and $tsUrl) { $tsUrl } elseif ($tsIpUrl) { $tsIpUrl } else { $tsUrl }
+        $envNow = $envNow -replace "(?m)^TAILSCALE_BASE_URL=.*$", "TAILSCALE_BASE_URL=$effectiveUrl"
         Set-Content -Path ".env" -Value $envNow -NoNewline
-        Write-Host "[ok] Private Tailscale HTTPS URL ready: $tsUrl" -ForegroundColor Green
-        if ($tsIpUrl) {
-            Write-Host "[ok] Direct Tailscale IP fallback:      $tsIpUrl" -ForegroundColor Green
+
+        if ($tsHttpsOk -and $tsUrl) {
+            Write-Host "[ok] Tailscale HTTPS ready: $tsUrl" -ForegroundColor Green
+        } else {
+            Write-Host "[!] Tailscale HTTPS Certificates are not enabled yet in Tailscale Admin -> DNS." -ForegroundColor Yellow
+            Write-Host "    Enable HTTPS at https://login.tailscale.com/admin/dns for https://*.ts.net" -ForegroundColor Yellow
         }
-        # Recreate all dependent services (including tailscale sharing vault-api network namespace)
-        & docker compose @composeFiles up -d --no-build
+        if ($tsIpUrl) {
+            Write-Host "[ok] Tailscale HTTP/IP ready: $tsIpUrl (works immediately on any Tailscale device)" -ForegroundColor Green
+        }
+
+        # Recreate vault-api + wa-bridge + tailscale together so tailscale attaches to the new vault-api network namespace
+        & docker compose @composeFiles up -d --no-build --force-recreate vault-api wa-bridge tailscale
+        if ($LASTEXITCODE -ne 0) {
+            & docker compose @composeFiles up -d --build --force-recreate vault-api wa-bridge tailscale
+        }
+        Start-Sleep -Seconds 3
+        $null = Invoke-Quiet -FilePath "docker" -ArgumentList @("exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--http=80", "http://127.0.0.1:8080")
+        $null = Invoke-Quiet -FilePath "docker" -ArgumentList @("exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--https=443", "http://127.0.0.1:8080")
     } else {
-        Write-Host "[!] Tailscale is still connecting. Check 'docker logs wa-vault-tailscale' and set TAILSCALE_BASE_URL in .env." -ForegroundColor Yellow
+        Write-Host "[!] Tailscale is still connecting. Check 'docker logs wa-vault-tailscale' (confirm your TS_AUTHKEY is valid)." -ForegroundColor Yellow
     }
 }
 

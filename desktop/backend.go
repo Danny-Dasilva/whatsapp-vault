@@ -114,21 +114,53 @@ func triggerPreUpdateBackup() {
 	}
 }
 
-func runComposeUp(installDir string) error {
+func runComposeUp(installDir string, forceUpdate bool) error {
 	if !fileExists(filepath.Join(installDir, "docker-compose.yml")) {
 		return fmt.Errorf("docker-compose.yml not found in %s", installDir)
 	}
 	composeFiles := composeFilesForHost(installDir)
 
-	pullArgs := append(append([]string{"compose"}, composeFiles...), "pull", "--ignore-pull-failures")
-	pullCmd := hiddenCmd("docker", pullArgs...)
-	pullCmd.Dir = installDir
-	_ = pullCmd.Run()
+	if forceUpdate {
+		// On auto-updates: try pulling fresh GHCR images; if pull fails (e.g. private registry),
+		// force a full local rebuild so new containers and updated code ALWAYS roll out.
+		pullArgs := append(append([]string{"compose"}, composeFiles...), "pull")
+		pullCmd := hiddenCmd("docker", pullArgs...)
+		pullCmd.Dir = installDir
+		if err := pullCmd.Run(); err == nil {
+			upArgs := append(append([]string{"compose"}, composeFiles...), "up", "-d", "--no-build", "--remove-orphans", "--force-recreate")
+			upCmd := hiddenCmd("docker", upArgs...)
+			upCmd.Dir = installDir
+			if err := upCmd.Run(); err == nil {
+				ensureTailscaleServe(installDir)
+				return nil
+			}
+		}
 
+		buildArgs := append(append([]string{"compose"}, composeFiles...), "up", "-d", "--build", "--remove-orphans", "--force-recreate")
+		buildCmd := hiddenCmd("docker", buildArgs...)
+		buildCmd.Dir = installDir
+		if err := buildCmd.Run(); err == nil {
+			ensureTailscaleServe(installDir)
+			return nil
+		}
+
+		if len(composeFiles) > 2 {
+			cpuCmd := hiddenCmd("docker", "compose", "-f", "docker-compose.yml", "up", "-d", "--build", "--remove-orphans", "--force-recreate")
+			cpuCmd.Dir = installDir
+			if err := cpuCmd.Run(); err == nil {
+				ensureTailscaleServe(installDir)
+				return nil
+			}
+		}
+		return fmt.Errorf("failed to update Docker containers")
+	}
+
+	// Normal startup: fast path first, fall back to build if images aren't present locally yet
 	upArgs := append(append([]string{"compose"}, composeFiles...), "up", "-d", "--no-build", "--remove-orphans")
 	upCmd := hiddenCmd("docker", upArgs...)
 	upCmd.Dir = installDir
 	if err := upCmd.Run(); err == nil {
+		ensureTailscaleServe(installDir)
 		return nil
 	}
 
@@ -136,16 +168,33 @@ func runComposeUp(installDir string) error {
 	buildCmd := hiddenCmd("docker", buildArgs...)
 	buildCmd.Dir = installDir
 	if err := buildCmd.Run(); err == nil {
+		ensureTailscaleServe(installDir)
 		return nil
 	}
 
-	// Fallback to CPU-only if GPU reservation fails
 	if len(composeFiles) > 2 {
 		cpuCmd := hiddenCmd("docker", "compose", "-f", "docker-compose.yml", "up", "-d", "--build", "--remove-orphans")
 		cpuCmd.Dir = installDir
-		return cpuCmd.Run()
+		if err := cpuCmd.Run(); err == nil {
+			ensureTailscaleServe(installDir)
+			return nil
+		}
 	}
 	return fmt.Errorf("failed to start Docker containers")
+}
+
+// ensureTailscaleServe guarantees HTTP :80 (and HTTPS :443 when enabled in Tailscale Admin)
+// are actively proxying to 127.0.0.1:8080 inside the shared vault-api network namespace.
+func ensureTailscaleServe(installDir string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	httpCmd := hiddenCmdContext(ctx, "docker", "exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--http=80", "http://127.0.0.1:8080")
+	httpCmd.Dir = installDir
+	_ = httpCmd.Run()
+
+	httpsCmd := hiddenCmdContext(ctx, "docker", "exec", "wa-vault-tailscale", "tailscale", "serve", "--bg", "--https=443", "http://127.0.0.1:8080")
+	httpsCmd.Dir = installDir
+	_ = httpsCmd.Run()
 }
 
 func readTailscaleURLs(installDir string) (httpsURL string, ipURL string) {

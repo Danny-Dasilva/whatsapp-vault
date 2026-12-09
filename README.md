@@ -1,54 +1,115 @@
 # WhatsApp Vault
 
-Self-hosted, local-first, AI-searchable WhatsApp archive that runs on your Windows PC, Mac, or Linux server—freeing up phone storage while letting you search your entire message, photo, and voice-note history right inside WhatsApp or over Tailscale.
+Self-hosted, local-first, AI-searchable WhatsApp archive with a **native Windows Desktop App (`WhatsAppVault.exe`)**, **unattended push auto-updates**, **multi-account sync**, and **private mobile access over Tailscale**.
 
 ## Features
 
-- **Multi-Account WhatsApp Sync** — Link 2, 3, or more WhatsApp accounts simultaneously right from the **`+ Account`** button in the app. Filter chats/search by account or search across every linked account at once without contact collisions.
-- **Native Windows Desktop App with Unattended Push Auto-Updates (`WhatsAppVault.exe`)** — Lightweight (~6 MB) WebView2 desktop app that automatically checks GitHub Releases every 30 minutes (`AUTO_UPDATE=true`), takes a pre-update database backup, verifies SHA-256 checksums, runs idempotent DB schema migrations, rolls out new Docker containers (`--remove-orphans`), swaps `WhatsAppVault.exe`, and restarts seamlessly—preserving `.env` and all user data.
-- **Automated Daily Backups** — Writes compressed daily PostgreSQL dumps (`.sql.gz`, keeping the latest 14) straight into `<VAULT_DATA_DIR>\backups\` on your Windows drive (plus an on-demand **Backup** button in the top bar).
-- **100% Dockerized Backend** — PostgreSQL (`pgvector`), Ollama (`embeddinggemma-2` + `granite4:micro-h`), Tailscale Serve, the WhatsApp bridge (`whatsmeow`), API/PWA, and history importer all run in Docker. Only **Docker Desktop** is required on Windows.
-- **Multimodal Local AI Search** — Embeds conversation windows, photos/screenshots, and voice notes locally with **EmbeddingGemma 2** (`768`-dim `pgvector` HNSW index) fused with PostgreSQL full-text search via Reciprocal Rank Fusion (RRF).
-- **Search Right Inside WhatsApp** — Ask questions in your **Message Yourself** chat (or a pinned **Vault AI** group), get grounded local AI answers with Tailscale deep-links, and restore archived photos/videos/PDFs on demand (`!media <id>`).
-- **Immutable Backup** — Clearing chats or freeing media on your phone never deletes anything from your vault. Remote revocations are flagged rather than erased.
-- **Private Mobile Web App over Tailscale** — Browse full chat threads and stream archived videos/audio over HTTPS (`*.ts.net`) with HTTP Range support and zero phone storage.
-- **Full Multi-Year History Support** — Includes a containerized importer for [`WhatsApp-Chat-Exporter`](https://github.com/KnugiHK/WhatsApp-Chat-Exporter) JSON + media exports (capturing years older than WhatsApp's ~1-year linked-device sync).
+- **Native Windows Desktop App (`WhatsAppVault.exe`)** — Lightweight (~6 MB) WebView2 desktop app (no browser tabs, no 250 MB Electron bundle). Automatically starts Docker Desktop and the backend stack on launch.
+- **Unattended Push Auto-Updates** — Push a new release tag (`vX.Y.Z`) to GitHub and installed Windows machines automatically update within 30 minutes (`AUTO_UPDATE=true`): snapshots a pre-update DB backup, verifies SHA-256 checksums, runs idempotent SQL migrations, updates/adds Docker containers (`--remove-orphans`), swaps `WhatsAppVault.exe`, and restarts while preserving `.env` and all user data.
+- **Multi-Account WhatsApp Sync** — Link 2, 3, or more WhatsApp accounts simultaneously via the **`+ Account`** button in the app. Filter chats and AI search by account or search across all accounts at once without contact collisions.
+- **Multimodal Local AI Search** — Indexes conversation windows, photos/screenshots, and voice notes locally using **EmbeddingGemma 2** (`embeddinggemma-2`, 768d `pgvector` HNSW) fused with PostgreSQL full-text search (RRF) and grounded answers from **Granite 4 Micro** (`granite4:micro-h`).
+- **Search Right Inside WhatsApp** — Query your archive from **Message Yourself** (or a pinned **Vault AI** group), get grounded answers with Tailscale deep-links, and restore archived media right into WhatsApp (`!media <id>`).
+- **Private Mobile Access over Tailscale** — Browse full chat threads and stream archived videos/audio from your phone over Tailscale (`https://whatsapp-vault.<tailnet>.ts.net` and `http://100.x.y.z`) with zero phone storage used.
+- **Immutable Backup + Automated Daily SQL Dumps** — Clearing chats or freeing media on your phone never deletes data from your vault. Daily compressed PostgreSQL backups (`.sql.gz`, latest 14 retained) are saved to `<VAULT_DATA_DIR>\backups\`.
 
 ---
 
-## Quick Install (Windows)
+## Windows Installation (Fresh Windows 10/11 PC)
 
-### Prerequisite
-Install and start **[Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/)**.
-
-*(Optional for remote phone access: create a Tailscale Auth Key at [login.tailscale.com/admin/settings/keys](https://login.tailscale.com/admin/settings/keys) with **Pre-approved** enabled and **Ephemeral** disabled.)*
-
-### One-Line PowerShell Install (Fastest)
-Open PowerShell on Windows and run:
+### Option 1 — One-Line PowerShell Install (Recommended)
+Open **PowerShell** on Windows and run:
 
 ```powershell
 irm https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest/download/install-windows.ps1 | iex
 ```
 
-### Or Download & Double-Click
+### Option 2 — Download & Double-Click
 1. Download **`whatsapp-vault-windows.zip`** from the **[Releases page](https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest)** and extract it (e.g., `C:\whatsapp-vault`).
-2. Double-click **`install.bat`** and answer two prompts:
-   - **Storage folder** (e.g., `D:\WhatsAppVault` — stores your WhatsApp media and imports)
-   - **Tailscale Auth Key** (optional; press Enter to run locally first)
-3. The native **WhatsApp Vault Desktop App (`WhatsAppVault.exe`)** launches automatically (with Desktop & Start Menu shortcuts created) and displays a WhatsApp QR code. On your phone, open **WhatsApp → Settings → Linked Devices → Link a Device** and scan it.
-4. Once linked, open **Message Yourself** in WhatsApp and send `!help`.
+2. Double-click **`install.bat`**.
 
-### Auto-Updates
-The Windows desktop app automatically checks GitHub Releases on launch (and every 6 hours, or via the **Updates** button in the top bar). Click **Update & Restart** to download, SHA-256 verify, update your Docker containers (preserving `.env` and all data), and relaunch the new version automatically.
-
-### Everyday Controls (Windows)
-- **Open Desktop App:** click **WhatsApp Vault** on your Desktop or Start Menu (or double-click `WhatsAppVault.exe`)
-- **Stop Backend:** double-click `stop.bat` (data remains intact)
-- **Import Older Backup:** drop exported files into `<VAULT_DATA_DIR>\import\` and double-click `import.bat`
+### What the Installer Automates
+1. **WSL 2 & Docker Desktop** — Checks WSL 2, offers 1-key `winget` installation if Docker Desktop isn't installed, or starts Docker Desktop automatically if closed.
+2. **GPU Acceleration** — Detects NVIDIA GPUs (`nvidia-smi`) automatically for fast GPU-accelerated `embeddinggemma-2` + `granite4:micro-h` (falls back cleanly to CPU if unavailable).
+3. **Storage & Tailscale** — Prompts for your storage folder (defaults to `C:\WhatsAppVault`, outside `Downloads`) and an optional Tailscale Auth Key.
+4. **Desktop & Start Menu Shortcuts** — Creates **WhatsApp Vault** shortcuts pointing to `WhatsAppVault.exe` and launches the desktop app automatically.
+5. **Link WhatsApp** — Scan the QR code shown inside `WhatsAppVault.exe` from your phone (**WhatsApp → Settings → Linked Devices → Link a Device**) and keep WhatsApp open on your phone for ~30–60 seconds while initial history syncs in live.
 
 ---
 
-## Quick Install (macOS / Linux)
+## Tailscale Setup (Phone Access)
+
+To access your vault from your phone anywhere:
+
+1. In **[Tailscale Admin → DNS](https://login.tailscale.com/admin/dns)**:
+   - Enable **MagicDNS**
+   - Enable **HTTPS Certificates** *(recommended for `https://whatsapp-vault.<tailnet>.ts.net`; `http://100.x.y.z` works even if HTTPS is off)*
+2. In **[Tailscale Admin → Settings → Keys](https://login.tailscale.com/admin/settings/keys)**, click **Generate auth key**:
+   - Turn **Pre-approved** ON
+   - Keep **Ephemeral** OFF
+3. Paste that `tskey-auth-...` key when `install.bat` prompts for it (or add `TS_AUTHKEY=...` and `COMPOSE_PROFILES=tailscale` to `.env` and re-run `install.bat`).
+4. Install the **Tailscale** app on your phone (signed into the same tailnet) and open the Tailscale HTTPS or `http://100.x.y.z` URL printed at the end of setup.
+
+---
+
+## Syncing Multiple WhatsApp Accounts
+
+1. Open **WhatsApp Vault** on Windows (or via Tailscale on your phone).
+2. Click **`+ Account`** at the top of the sidebar and enter a label (e.g., `Work`, `Personal`, `Jessi`).
+3. Scan the QR code with that phone's WhatsApp (**Settings → Linked Devices → Link a Device**).
+4. Use the account dropdown to view **All Accounts** together or filter chats and AI search to a single account.
+
+---
+
+## In-WhatsApp Commands
+
+Send any of these in **Message Yourself** on any linked account (or type plain questions in a private 1-person group named **`Vault AI`**):
+
+| Command | Description |
+| :--- | :--- |
+| `? <question>` / `!ask <question>` | Multimodal AI search + grounded Granite 4 Micro answer + Tailscale deep-links |
+| `!find <keywords>` | Fast hybrid vector + keyword results without LLM synthesis |
+| `!media <id>` | Re-sends archived photo, video, voice note, or document `#<id>` into WhatsApp |
+| `!stats` | Shows linked accounts, chats, messages, media size, and indexed chunks |
+| `!help` | Lists commands and your private Tailscale URL |
+
+---
+
+## Pushing Remote Auto-Updates
+
+Any time you add new containers, features, backups, or fixes to this repo:
+
+```bash
+git add ...
+git commit -m "Describe your change"
+git push origin main
+git tag -a v1.3.0 -m "Release v1.3.0"
+git push origin v1.3.0
+```
+
+GitHub Actions automatically compiles `WhatsAppVault.exe`, `wa-bridge` binaries, multi-arch GHCR Docker images, `whatsapp-vault-windows.zip`, and `SHA256SUMS.txt` and publishes the GitHub Release.
+
+Every installed **`WhatsAppVault.exe`** on Windows checks GitHub Releases every 30 minutes (or on clicking **Updates**), takes a pre-update DB backup, verifies SHA-256, runs automatic SQL schema migrations, pulls/rebuilds all Docker containers (including any new containers in `docker-compose.yml`), swaps `WhatsAppVault.exe`, and relaunches cleanly.
+
+---
+
+## Importing Older History (>1 Year)
+
+WhatsApp's initial linked-device sync backfills up to ~1 year. To preserve older years before freeing phone storage:
+
+1. Extract your full phone backup with [`WhatsApp-Chat-Exporter`](https://github.com/KnugiHK/WhatsApp-Chat-Exporter) (`-j` JSON + media).
+2. Copy `result.json` (or per-chat `.json` files) and exported media folders into `<VAULT_DATA_DIR>\import\`.
+3. Double-click **`import.bat`** (Windows) or run `docker compose --profile tools run --rm importer` (macOS/Linux).
+
+---
+
+## Everyday Controls (Windows)
+
+- **Open Desktop App:** Click **WhatsApp Vault** on Desktop / Start Menu (or double-click `WhatsAppVault.exe`)
+- **Manual Backup Now:** Click **Backup** in the app header (automatic daily backups live in `<VAULT_DATA_DIR>\backups\`)
+- **Stop Backend:** Double-click `stop.bat`
+- **Re-run Setup / Repair:** Double-click `install.bat`
+
+## macOS / Linux Setup
 
 ```bash
 git clone https://github.com/Danny-Dasilva/whatsapp-vault.git
@@ -57,64 +118,19 @@ chmod +x scripts/setup.sh
 ./scripts/setup.sh
 ```
 
-Then open **`http://localhost:8080`** in your browser to scan the WhatsApp QR code.
-
-> **Apple Silicon tip:** Docker on macOS does not pass through Apple Metal GPUs. For faster embeddings/answers on an M-series Mac, install [Ollama for macOS](https://ollama.com/download/mac) natively and set `OLLAMA_BASE_URL=http://host.docker.internal:11434` in `.env`.
-
----
-
-## In-WhatsApp Commands
-
-Send any of these in **Message Yourself** (or type plain questions in a private 1-person group named **`Vault AI`**):
-
-| Command | Description |
-| :--- | :--- |
-| `? <question>` / `!ask <question>` | Multimodal AI search + local Granite 4 Micro answer + Tailscale deep-links |
-| `!find <keywords>` | Fast hybrid vector + keyword results without LLM synthesis |
-| `!media <id>` | Re-sends archived photo, video, voice note, or document `#<id>` into WhatsApp |
-| `!stats` | Shows archived chats, message count, media size, and indexed chunks |
-| `!help` | Lists commands and your Tailscale Web Vault URL |
-
----
-
-## Importing Older History (>1 Year)
-
-WhatsApp's initial linked-device sync backfills up to ~1 year. To archive older years before freeing phone storage:
-
-1. Extract your full phone backup using [`WhatsApp-Chat-Exporter`](https://github.com/KnugiHK/WhatsApp-Chat-Exporter) (`-j` JSON + media).
-2. Copy `result.json` (or per-chat `.json` files) and exported media folders into `<VAULT_DATA_DIR>/import/`.
-3. Run the containerized importer:
-   - **Windows:** double-click `import.bat`
-   - **macOS / Linux:** `docker compose --profile tools run --rm importer`
-
-The background indexer automatically chunks and embeds all imported history with EmbeddingGemma 2.
-
----
+> **Apple Silicon tip:** For Metal GPU speed on M-series Macs, run [Ollama for macOS](https://ollama.com/download/mac) natively and set `OLLAMA_BASE_URL=http://host.docker.internal:11434` in `.env`.
 
 ## Architecture
 
-| Service | Tech | Purpose |
+| Component | Tech | Purpose |
 | :--- | :--- | :--- |
-| `wa-bridge` | Go + [`whatsmeow`](https://github.com/tulir/whatsmeow) | Live message/media archiver, initial history sync, and in-WhatsApp bot |
-| `postgres` | PostgreSQL 17 + `pgvector` | Immutable message store, `tsvector` full-text index, 768-d HNSW vector index |
-| `ollama` | Ollama (`embeddinggemma-2`, `granite4:micro-h`) | Local multimodal text/image/audio embeddings and fast RAG answer synthesis |
-| `vault-api` | Python + FastAPI | Background indexer, hybrid RRF search API, HTTP-Range media streaming, QR & mobile PWA |
-| `tailscale` | Tailscale Serve (userspace) | Private HTTPS (`*.ts.net`) access from your phone with zero router ports opened |
-
----
-
-## Configuration
-
-Copy `.env.example` to `.env` (done automatically by `install.bat` / `scripts/setup.sh`). Key options:
-
-- `VAULT_DATA_DIR` — Host directory for Postgres, media, Ollama models, and Tailscale state (e.g., `D:/WhatsAppVault`).
-- `OLLAMA_EMBED_MODEL` — Defaults to `embeddinggemma-2` (multimodal text/image/audio, 768 dims). Set to `embeddinggemma` and `EMBED_MULTIMODAL=false` for text-only CPU setups.
-- `OLLAMA_CHAT_MODEL` — Local LLM for answer synthesis (defaults to `granite4:micro-h` — 1.9 GB, zero thinking latency, strong RAG grounding; alternatives: `qwen3:1.7b`, `qwen3:4b-instruct`, or blank for ranked matches only).
-- `ENABLE_WHISPER` — Set to `true` (and uncomment `faster-whisper` in `server/requirements.txt`) to also transcribe voice notes into searchable text quotes.
-- `BOT_DEDICATED_GROUP_NAME` — Name of a private group where every message triggers AI search without a prefix (default: `Vault AI`).
-
----
+| `WhatsAppVault.exe` | Go + Edge WebView2 | Native Windows desktop app, Docker lifecycle manager, SHA-256 GitHub Releases auto-updater |
+| `wa-bridge` | Go + [`whatsmeow`](https://github.com/tulir/whatsmeow) | Multi-account live message/media archiver, async history sync, and in-WhatsApp recall bot |
+| `postgres` | PostgreSQL 17 + `pgvector` | Immutable message backup (native WSL2 volume), FTS, 768d HNSW vector index, auto-migrations |
+| `ollama` | Ollama (`embeddinggemma-2`, `granite4:micro-h`) | Local multimodal text/image/audio embeddings and grounded RAG answers |
+| `vault-api` | Python + FastAPI | Background indexer, hybrid RRF search, daily `pg_dump` backups, HTTP-Range streaming, mobile PWA |
+| `tailscale` | Tailscale Serve (userspace) | Shares `vault-api` loopback; exposes HTTPS `:443` + HTTP `:80`/`:8080` privately to your tailnet |
 
 ## Disclaimer
 
-This project connects to WhatsApp as a Linked Device using the open-source [`whatsmeow`](https://github.com/tulir/whatsmeow) library. It is not affiliated with or endorsed by WhatsApp or Meta. Use responsibly with your own personal account.
+This project connects to WhatsApp as a Linked Device using the open-source [`whatsmeow`](https://github.com/tulir/whatsmeow) library. It is not affiliated with or endorsed by WhatsApp or Meta. Use responsibly with your own personal accounts.

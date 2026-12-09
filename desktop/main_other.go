@@ -13,7 +13,7 @@ func main() {
 	installDir := resolveInstallDir()
 	fmt.Printf("WhatsApp Vault %s (install dir: %s)\n", AppVersion, installDir)
 	if !isVaultHealthy() {
-		_ = runComposeUp(installDir)
+		_ = runComposeUp(installDir, false)
 	}
 	info := CheckForUpdate()
 	if info.UpdateAvailable {

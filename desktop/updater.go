@@ -187,9 +187,11 @@ func ApplyUpdate(installDir string, info UpdateInfo, onProgress func(string)) er
 	onProgress("Creating pre-update database backup...")
 	triggerPreUpdateBackup()
 
-	// Refresh Docker backend containers (including any new containers in docker-compose.yml)
+	// Refresh Docker backend containers (pulling fresh images or rebuilding from updated source)
 	onProgress("Updating Docker backend containers...")
-	_ = runComposeUp(installDir)
+	if err := runComposeUp(installDir, true); err != nil {
+		return fmt.Errorf("update containers: %w", err)
+	}
 
 	// Atomically swap running executable on Windows (.exe -> .exe.old, move new .exe into place)
 	if stagedNewExe != "" {

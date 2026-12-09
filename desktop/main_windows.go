@@ -281,7 +281,7 @@ func main() {
 				return
 			}
 			setSplashStatus("Starting WhatsApp Vault containers...")
-			if err := runComposeUp(installDir); err != nil {
+			if err := runComposeUp(installDir, false); err != nil {
 				setSplashError("Could not start containers: " + err.Error())
 				return
 			}
