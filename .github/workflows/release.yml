@@ -41,14 +41,23 @@ jobs:
           go-version: "1.26"
           cache-dependency-path: bridge/go.sum
 
-      - name: Cross-compile wa-bridge (Windows, macOS, Linux)
-        working-directory: bridge
+      - name: Cross-compile wa-bridge & Windows Desktop App (WhatsAppVault.exe)
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
-          mkdir -p ../dist
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-windows-amd64.exe .
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-macos-arm64 .
-          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-linux-amd64 .
-          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-linux-arm64 .
+          mkdir -p dist
+          (
+            cd bridge
+            CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-windows-amd64.exe .
+            CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-macos-arm64 .
+            CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-linux-amd64 .
+            CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-linux-arm64 .
+          )
+          (
+            cd desktop
+            go test -v ./...
+            CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w -H=windowsgui -X main.AppVersion=${TAG_NAME}" -o ../dist/WhatsAppVault.exe .
+          )
 
       - name: Package ready-to-install Windows ZIP & PowerShell Installer
         env:
@@ -57,6 +66,7 @@ jobs:
           STAGE="dist/whatsapp-vault"
           mkdir -p "${STAGE}"
           cp -r install.bat open.bat import.bat stop.bat docker-compose.yml docker-compose.gpu.yml .env.example README.md db scripts tailscale server bridge "${STAGE}/"
+          cp dist/WhatsAppVault.exe "${STAGE}/WhatsAppVault.exe"
           cp dist/wa-bridge-windows-amd64.exe "${STAGE}/wa-bridge-windows-amd64.exe"
           (cd dist && zip -r "whatsapp-vault-windows.zip" "whatsapp-vault")
           cp scripts/install-windows.ps1 dist/install-windows.ps1
@@ -143,7 +153,8 @@ jobs:
           5. Send `!help` in **Message Yourself** on your phone.
 
           ### Included Assets
-          - `whatsapp-vault-windows.zip` — Complete Windows bundle (unzip & double-click `install.bat`; includes `import.bat`, `stop.bat`, Docker Compose files, scripts, and compiled `wa-bridge-windows-amd64.exe`)
+          - `WhatsAppVault.exe` — Native Windows Desktop App (WebView2, built-in GitHub Releases auto-updater)
+          - `whatsapp-vault-windows.zip` — Complete Windows bundle (`WhatsAppVault.exe`, `install.bat`, `open.bat`, `import.bat`, `stop.bat`, Docker Compose files, scripts, and compiled `wa-bridge-windows-amd64.exe`)
           - `install-windows.ps1` — One-line Windows PowerShell installer
           - Standalone `wa-bridge` binaries for Windows (amd64), macOS (arm64), and Linux (amd64/arm64)
           - Multi-arch Docker images published to GHCR:

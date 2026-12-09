@@ -4,7 +4,8 @@ Self-hosted, local-first, AI-searchable WhatsApp archive that runs on your Windo
 
 ## Features
 
-- **100% Dockerized** — PostgreSQL (`pgvector`), Ollama (`embeddinggemma-2` + `granite4:micro-h`), Tailscale Serve, the WhatsApp bridge (`whatsmeow`), web viewer, and history importer all run in Docker. Only **Docker Desktop** is required on Windows.
+- **Native Windows Desktop App with Auto-Updates (`WhatsAppVault.exe`)** — Lightweight (~6 MB) WebView2 desktop window (not a browser tab) that automatically starts the local Docker backend, checks GitHub Releases for new versions, verifies SHA-256 checksums, updates both the app and Docker containers, and restarts seamlessly.
+- **100% Dockerized Backend** — PostgreSQL (`pgvector`), Ollama (`embeddinggemma-2` + `granite4:micro-h`), Tailscale Serve, the WhatsApp bridge (`whatsmeow`), API/PWA, and history importer all run in Docker. Only **Docker Desktop** is required on Windows.
 - **Multimodal Local AI Search** — Embeds conversation windows, photos/screenshots, and voice notes locally with **EmbeddingGemma 2** (`768`-dim `pgvector` HNSW index) fused with PostgreSQL full-text search via Reciprocal Rank Fusion (RRF).
 - **Search Right Inside WhatsApp** — Ask questions in your **Message Yourself** chat (or a pinned **Vault AI** group), get grounded local AI answers with Tailscale deep-links, and restore archived photos/videos/PDFs on demand (`!media <id>`).
 - **Immutable Backup** — Clearing chats or freeing media on your phone never deletes anything from your vault. Remote revocations are flagged rather than erased.
@@ -30,17 +31,18 @@ irm https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest/download/ins
 ### Or Download & Double-Click
 1. Download **`whatsapp-vault-windows.zip`** from the **[Releases page](https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest)** and extract it (e.g., `C:\whatsapp-vault`).
 2. Double-click **`install.bat`** and answer two prompts:
-   - **Storage folder** (e.g., `D:\WhatsAppVault` — stores the database, media, AI models, and Tailscale state)
+   - **Storage folder** (e.g., `D:\WhatsAppVault` — stores your WhatsApp media and imports)
    - **Tailscale Auth Key** (optional; press Enter to run locally first)
-3. Your browser opens **`http://localhost:8080`** with a WhatsApp QR code. On your phone, open **WhatsApp → Settings → Linked Devices → Link a Device** and scan it.
+3. The native **WhatsApp Vault Desktop App (`WhatsAppVault.exe`)** launches automatically (with Desktop & Start Menu shortcuts created) and displays a WhatsApp QR code. On your phone, open **WhatsApp → Settings → Linked Devices → Link a Device** and scan it.
 4. Once linked, open **Message Yourself** in WhatsApp and send `!help`.
 
-`install.bat` automatically detects NVIDIA GPUs (`nvidia-smi`) for GPU-accelerated Ollama embeddings, pulls `embeddinggemma-2` and `granite4:micro-h`, and configures Tailscale Serve HTTPS if an auth key was provided.
+### Auto-Updates
+The Windows desktop app automatically checks GitHub Releases on launch (and every 6 hours, or via the **Updates** button in the top bar). Click **Update & Restart** to download, SHA-256 verify, update your Docker containers (preserving `.env` and all data), and relaunch the new version automatically.
 
 ### Everyday Controls (Windows)
-- **Start / Update:** double-click `install.bat`
-- **Stop:** double-click `stop.bat` (data remains intact in your storage folder)
-- **Import older backup:** drop exported files into `<VAULT_DATA_DIR>\import\` and double-click `import.bat`
+- **Open Desktop App:** click **WhatsApp Vault** on your Desktop or Start Menu (or double-click `WhatsAppVault.exe`)
+- **Stop Backend:** double-click `stop.bat` (data remains intact)
+- **Import Older Backup:** drop exported files into `<VAULT_DATA_DIR>\import\` and double-click `import.bat`
 
 ---
 

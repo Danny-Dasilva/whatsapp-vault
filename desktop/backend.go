@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const vaultLocalURL = "http://127.0.0.1:8080"
+
+func resolveInstallDir() string {
+	exe, err := os.Executable()
+	if err == nil {
+		dir := filepath.Dir(exe)
+		if fileExists(filepath.Join(dir, "docker-compose.yml")) {
+			return dir
+		}
+	}
+	if cwd, err := os.Getwd(); err == nil && fileExists(filepath.Join(cwd, "docker-compose.yml")) {
+		return cwd
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidate := filepath.Join(home, "whatsapp-vault")
+		if fileExists(filepath.Join(candidate, "docker-compose.yml")) {
+			return candidate
+		}
+	}
+	if exe != "" {
+		return filepath.Dir(exe)
+	}
+	return "."
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+func isVaultHealthy() bool {
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(vaultLocalURL + "/api/health")
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+func composeFilesForHost(installDir string) []string {
+	files := []string{"-f", "docker-compose.yml"}
+	if fileExists(filepath.Join(installDir, "docker-compose.gpu.yml")) && hasNvidiaGPU() {
+		files = append(files, "-f", "docker-compose.gpu.yml")
+	}
+	return files
+}
+
+func hasNvidiaGPU() bool {
+	cmd := hiddenCmd("nvidia-smi")
+	return cmd.Run() == nil
+}
+
+func isDockerRunning() bool {
+	cmd := hiddenCmd("docker", "info")
+	return cmd.Run() == nil
+}
+
+func ensureDockerRunning(onStatus func(string)) error {
+	if isDockerRunning() {
+		return nil
+	}
+	if runtime.GOOS == "windows" {
+		dockerExe := filepath.Join(os.Getenv("ProgramFiles"), "Docker", "Docker", "Docker Desktop.exe")
+		if fileExists(dockerExe) {
+			onStatus("Starting Docker Desktop...")
+			_ = exec.Command(dockerExe).Start()
+			for i := 0; i < 60; i++ {
+				time.Sleep(2 * time.Second)
+				if isDockerRunning() {
+					return nil
+				}
+			}
+		}
+	}
+	return fmt.Errorf("Docker Desktop is not running. Start Docker Desktop and reopen WhatsApp Vault.")
+}
+
+func runComposeUp(installDir string) error {
+	if !fileExists(filepath.Join(installDir, "docker-compose.yml")) {
+		return fmt.Errorf("docker-compose.yml not found in %s", installDir)
+	}
+	composeFiles := composeFilesForHost(installDir)
+
+	pullArgs := append(append([]string{"compose"}, composeFiles...), "pull", "--ignore-pull-failures")
+	pullCmd := hiddenCmd("docker", pullArgs...)
+	pullCmd.Dir = installDir
+	_ = pullCmd.Run()
+
+	upArgs := append(append([]string{"compose"}, composeFiles...), "up", "-d", "--no-build")
+	upCmd := hiddenCmd("docker", upArgs...)
+	upCmd.Dir = installDir
+	if err := upCmd.Run(); err == nil {
+		return nil
+	}
+
+	buildArgs := append(append([]string{"compose"}, composeFiles...), "up", "-d", "--build")
+	buildCmd := hiddenCmd("docker", buildArgs...)
+	buildCmd.Dir = installDir
+	if err := buildCmd.Run(); err == nil {
+		return nil
+	}
+
+	// Fallback to CPU-only if GPU reservation fails
+	if len(composeFiles) > 2 {
+		cpuCmd := hiddenCmd("docker", "compose", "-f", "docker-compose.yml", "up", "-d", "--build")
+		cpuCmd.Dir = installDir
+		return cpuCmd.Run()
+	}
+	return fmt.Errorf("failed to start Docker containers")
+}
+
+func readTailscaleURLs(installDir string) (httpsURL string, ipURL string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	cmd := hiddenCmdContext(ctx, "docker", "exec", "wa-vault-tailscale", "tailscale", "status", "--json")
+	cmd.Dir = installDir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", ""
+	}
+	var parsed struct {
+		Self struct {
+			DNSName      string   `json:"DNSName"`
+			TailscaleIPs []string `json:"TailscaleIPs"`
+		} `json:"Self"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		return "", ""
+	}
+	if parsed.Self.DNSName != "" {
+		httpsURL = "https://" + strings.TrimSuffix(parsed.Self.DNSName, ".")
+	}
+	if len(parsed.Self.TailscaleIPs) > 0 {
+		ipURL = "http://" + parsed.Self.TailscaleIPs[0]
+	}
+	return httpsURL, ipURL
+}

@@ -259,10 +259,28 @@ if ($envNow -match "(?m)^COMPOSE_PROFILES=.*tailscale") {
     }
 }
 
-# 7. Create a Desktop shortcut for opening WhatsApp Vault
+# 7. Create Desktop & Start Menu shortcuts pointing to the native WhatsAppVault.exe desktop app
+$desktopAppExe = Join-Path $rootDir "WhatsAppVault.exe"
 try {
     $desktop = [Environment]::GetFolderPath("Desktop")
-    if ($desktop -and (Test-Path $desktop)) {
+    $startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+    if (Test-Path $desktopAppExe) {
+        $shell = New-Object -ComObject WScript.Shell
+        foreach ($dir in @($desktop, $startMenu)) {
+            if ($dir -and (Test-Path $dir)) {
+                $lnkPath = Join-Path $dir "WhatsApp Vault.lnk"
+                $sc = $shell.CreateShortcut($lnkPath)
+                $sc.TargetPath = $desktopAppExe
+                $sc.WorkingDirectory = $rootDir
+                $sc.Description = "WhatsApp Vault Desktop App"
+                $sc.Save()
+            }
+        }
+        # Clean up legacy .url browser shortcut if upgrading from v1.0.x
+        $legacyUrl = Join-Path $desktop "WhatsApp Vault.url"
+        if (Test-Path $legacyUrl) { Remove-Item $legacyUrl -Force -ErrorAction SilentlyContinue }
+        Write-Host "[ok] Created Desktop & Start Menu shortcuts for WhatsAppVault.exe" -ForegroundColor Green
+    } elseif ($desktop -and (Test-Path $desktop)) {
         $shortcutPath = Join-Path $desktop "WhatsApp Vault.url"
         $shortcutUrl = if ($tsUrl) { $tsUrl } else { "http://localhost:8080" }
         Set-Content -Path $shortcutPath -Value "[InternetShortcut]`r`nURL=$shortcutUrl`r`n" -NoNewline
@@ -270,8 +288,8 @@ try {
     }
 } catch {}
 
-# 8. Wait for web UI health check and open browser automatically
-Write-Host "`n[i] Waiting for WhatsApp Vault web UI (http://localhost:8080)..." -ForegroundColor Cyan
+# 8. Wait for backend health check and launch the Windows Desktop App
+Write-Host "`n[i] Waiting for WhatsApp Vault backend..." -ForegroundColor Cyan
 $uiReady = $false
 for ($i = 0; $i -lt 45; $i++) {
     try {
@@ -288,7 +306,9 @@ for ($i = 0; $i -lt 45; $i++) {
 Write-Host "`n====================================================" -ForegroundColor Green
 Write-Host "  WhatsApp Vault is READY!" -ForegroundColor Green
 Write-Host "====================================================" -ForegroundColor Green
-Write-Host "  Local Web UI:  http://localhost:8080"
+if (Test-Path $desktopAppExe) {
+    Write-Host "  Desktop App:   $desktopAppExe  (auto-updates built in)" -ForegroundColor Green
+}
 if ($tsUrl) {
     Write-Host "  Phone HTTPS:   $tsUrl  (requires HTTPS enabled in Tailscale Admin -> DNS)" -ForegroundColor Cyan
 }
@@ -297,9 +317,13 @@ if ($tsIpUrl) {
 }
 Write-Host "  AI Models:     Downloading in background (check: docker logs -f wa-vault-ollama-init)"
 if (-not $uiReady) {
-    Write-Host "  Note:          Web UI is still finishing startup - refresh in a few seconds if needed." -ForegroundColor Yellow
+    Write-Host "  Note:          Backend is still finishing startup - the desktop app will connect automatically." -ForegroundColor Yellow
 }
-Write-Host "`nOpening http://localhost:8080 now - scan the QR code in WhatsApp -> Linked Devices!"
-Write-Host "Once linked, message yourself '!help' inside WhatsApp to search your archive.`n"
 
-Start-Process "http://localhost:8080"
+if (Test-Path $desktopAppExe) {
+    Write-Host "`nLaunching WhatsApp Vault Desktop App - scan the QR code in WhatsApp -> Linked Devices!`n"
+    Start-Process -FilePath $desktopAppExe -WorkingDirectory $rootDir
+} else {
+    Write-Host "`nOpening http://localhost:8080 now - scan the QR code in WhatsApp -> Linked Devices!`n"
+    Start-Process "http://localhost:8080"
+}
