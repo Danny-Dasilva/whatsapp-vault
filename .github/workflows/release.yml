@@ -56,7 +56,7 @@ jobs:
         run: |
           STAGE="dist/whatsapp-vault"
           mkdir -p "${STAGE}"
-          cp -r install.bat import.bat stop.bat docker-compose.yml docker-compose.gpu.yml .env.example README.md db scripts tailscale server bridge "${STAGE}/"
+          cp -r install.bat open.bat import.bat stop.bat docker-compose.yml docker-compose.gpu.yml .env.example README.md db scripts tailscale server bridge "${STAGE}/"
           cp dist/wa-bridge-windows-amd64.exe "${STAGE}/wa-bridge-windows-amd64.exe"
           (cd dist && zip -r "whatsapp-vault-windows.zip" "whatsapp-vault")
           cp scripts/install-windows.ps1 dist/install-windows.ps1
