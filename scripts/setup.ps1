@@ -294,6 +294,7 @@ try {
                 $sc = $shell.CreateShortcut($lnkPath)
                 $sc.TargetPath = $desktopAppExe
                 $sc.WorkingDirectory = $rootDir
+                $sc.IconLocation = "$desktopAppExe,0"
                 $sc.Description = "WhatsApp Vault Desktop App"
                 $sc.Save()
             }

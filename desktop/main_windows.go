@@ -19,8 +19,12 @@ const splashHTML = `<!DOCTYPE html>
 <title>WhatsApp Vault</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     background: #0b141a;
     color: #e9edef;
     height: 100vh;
@@ -39,19 +43,12 @@ const splashHTML = `<!DOCTYPE html>
     box-shadow: 0 20px 50px rgba(0,0,0,0.45);
   }
   .logo {
-    width: 56px;
-    height: 56px;
-    border-radius: 14px;
-    background: #00a884;
-    color: #0b141a;
-    font-weight: 800;
-    font-size: 26px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: 16px;
+    width: 68px;
+    height: 68px;
+    display: inline-block;
+    margin-bottom: 14px;
   }
-  h1 { font-size: 22px; margin-bottom: 6px; }
+  h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 6px; }
   .ver { font-size: 12px; color: #8696a0; margin-bottom: 22px; }
   .spinner {
     width: 28px;
@@ -69,7 +66,16 @@ const splashHTML = `<!DOCTYPE html>
 </head>
 <body>
   <div class="card">
-    <div class="logo">WV</div>
+    <div class="logo">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="68" height="68">
+        <defs><linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#00d2a0"/><stop offset="100%" stop-color="#006652"/></linearGradient></defs>
+        <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#bg)"/>
+        <path d="M256 96 C158 96 84 166 84 252 C84 287 97 319 119 345 L96 416 L171 395 C197 406 226 412 256 412 C354 412 428 342 428 252 C428 166 354 96 256 96 Z" fill="#ffffff"/>
+        <path d="M214 236 V206 C214 182 232 164 256 164 C280 164 298 182 298 206 V236" fill="none" stroke="#008069" stroke-width="22" stroke-linecap="round"/>
+        <rect x="184" y="232" width="144" height="114" rx="24" fill="#008069"/>
+        <circle cx="256" cy="278" r="17" fill="#ffffff"/><rect x="248" y="286" width="16" height="32" rx="8" fill="#ffffff"/>
+      </svg>
+    </div>
     <h1>WhatsApp Vault</h1>
     <div class="ver" id="ver">Starting...</div>
     <div class="spinner" id="spin"></div>
@@ -173,6 +179,7 @@ const desktopBridgeInitJS = `
 `
 
 func main() {
+	enableHighDPI()
 	CleanupOldBinary()
 	installDir := resolveInstallDir()
 
@@ -192,6 +199,7 @@ func main() {
 		return
 	}
 	defer w.Destroy()
+	applyNativeWindowChrome(w.Window())
 
 	var (
 		mu             sync.Mutex

@@ -6,6 +6,9 @@
   <meta name="theme-color" content="#00a884" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <link rel="manifest" href="/static/manifest.json" />
   <title>WhatsApp Vault</title>
   <style>
@@ -15,6 +18,7 @@
       --panel-hover: #202c33;
       --border: #222e35;
       --accent: #00a884;
+      --accent-hover: #06cf9c;
       --text: #e9edef;
       --muted: #8696a0;
       --bubble-me: #005c4b;
@@ -23,38 +27,64 @@
       --danger: #f15c6d;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+    }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", system-ui, Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
       height: 100dvh;
       display: flex;
       flex-direction: column;
       overflow: hidden;
+      font-size: 14px;
+      line-height: 1.45;
     }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #2a3942; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3b4a54; }
     header {
       background: var(--panel);
       border-bottom: 1px solid var(--border);
-      padding: 10px 14px;
+      padding: 10px 16px;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
       flex-wrap: wrap;
     }
-    .brand { font-weight: 700; color: var(--accent); font-size: 16px; white-space: nowrap; }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      font-size: 15px;
+      white-space: nowrap;
+    }
+    .brand img { width: 26px; height: 26px; border-radius: 7px; display: block; }
     .stats-pill { font-size: 12px; color: var(--muted); margin-left: auto; }
     .ai-bar { display: flex; gap: 8px; flex: 1; min-width: 220px; }
     .ai-bar input {
       flex: 1; background: var(--panel-hover); border: 1px solid var(--border);
-      border-radius: 20px; color: var(--text); padding: 8px 14px; font-size: 14px; outline: none;
+      border-radius: 20px; color: var(--text); padding: 8px 14px; font-size: 13.5px; outline: none;
+      font-family: inherit; transition: border-color 0.15s ease;
     }
     .ai-bar input:focus { border-color: var(--accent); }
     button {
       background: var(--accent); color: #0b141a; border: none; border-radius: 18px;
-      padding: 7px 13px; font-weight: 600; font-size: 13px; cursor: pointer;
+      padding: 7px 14px; font-weight: 600; font-size: 13px; cursor: pointer;
+      font-family: inherit; transition: background 0.15s ease, opacity 0.15s ease;
     }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
     button.secondary { background: var(--panel-hover); color: var(--text); border: 1px solid var(--border); }
+    button.secondary:hover:not(:disabled) { background: #2a3942; }
     button.danger { background: transparent; color: var(--danger); border: 1px solid #59262e; }
+    button.danger:hover:not(:disabled) { background: rgba(241, 92, 109, 0.12); }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     .layout { flex: 1; display: flex; min-height: 0; }
     .sidebar {
@@ -178,7 +208,7 @@
 </head>
 <body>
   <header>
-    <div class="brand">WhatsApp Vault</div>
+    <div class="brand"><img src="/static/favicon.svg" alt="" />WhatsApp Vault</div>
     <form class="ai-bar" id="aiForm">
       <input id="aiQuery" type="search" placeholder="AI search chats, photos, voice notes (EmbeddingGemma 2)..." />
       <button type="submit">Ask AI</button>
