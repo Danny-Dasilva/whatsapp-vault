@@ -1,5 +1,5 @@
-﻿# ==============================================================================
-# WhatsApp Vault — One-Line Windows Installer (Windows 10/11, PowerShell 5.1+)
+# ==============================================================================
+# WhatsApp Vault - One-Line Windows Installer (Windows 10/11, PowerShell 5.1+)
 # Paste into Windows PowerShell:
 #   irm https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest/download/install-windows.ps1 | iex
 # ==============================================================================

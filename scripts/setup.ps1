@@ -1,5 +1,5 @@
-﻿# ==============================================================================
-# WhatsApp Vault — Bulletproof Windows Installer (Windows 10/11, PowerShell 5.1+)
+# ==============================================================================
+# WhatsApp Vault - Bulletproof Windows Installer (Windows 10/11, PowerShell 5.1+)
 # Double-click install.bat, or run:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 # ==============================================================================
@@ -44,7 +44,7 @@ function Test-DockerReady {
 }
 
 Write-Host "`n====================================================" -ForegroundColor Cyan
-Write-Host "  WhatsApp Vault — Windows Installer" -ForegroundColor Cyan
+Write-Host "  WhatsApp Vault - Windows Installer" -ForegroundColor Cyan
 Write-Host "====================================================`n" -ForegroundColor Cyan
 
 # Ensure we are in the repo/bundle root directory
@@ -104,7 +104,7 @@ if (-not $hasDockerCmd -and -not $hasDockerApp) {
 
 if (-not (Test-DockerReady)) {
     if (Test-Path $dockerExe) {
-        Write-Host "[i] Docker Desktop is not running yet — starting it automatically..." -ForegroundColor Cyan
+        Write-Host "[i] Docker Desktop is not running yet - starting it automatically..." -ForegroundColor Cyan
         Write-Host "    (If a Docker Desktop welcome/terms window pops up, click 'Accept' and 'Skip' sign-in.)" -ForegroundColor Yellow
         Start-Process -FilePath $dockerExe
         $ready = $false
@@ -136,7 +136,7 @@ Write-Host "[ok] Docker Desktop is running." -ForegroundColor Green
 $composeFiles = @("-f", "docker-compose.yml")
 if ((Get-Command "nvidia-smi" -ErrorAction SilentlyContinue) -and (Invoke-Quiet -FilePath "nvidia-smi")) {
     $composeFiles += @("-f", "docker-compose.gpu.yml")
-    Write-Host "[ok] NVIDIA GPU detected — enabling GPU acceleration for EmbeddingGemma 2 & Gemma 3." -ForegroundColor Green
+    Write-Host "[ok] NVIDIA GPU detected - enabling GPU acceleration for EmbeddingGemma 2 & Gemma 3." -ForegroundColor Green
 } else {
     Write-Host "[i] Running Ollama on CPU (EmbeddingGemma 2 runs smoothly on CPU too)." -ForegroundColor Yellow
 }
@@ -164,7 +164,7 @@ if (-not (Test-Path ".env")) {
     }
 
     Write-Host ""
-    Write-Host "2) Tailscale Auth Key (optional — lets your phone browse & stream media privately over Tailscale HTTPS):" -ForegroundColor Cyan
+    Write-Host "2) Tailscale Auth Key (optional - lets your phone browse & stream media privately over Tailscale HTTPS):" -ForegroundColor Cyan
     Write-Host "   Create a key at: https://login.tailscale.com/admin/settings/keys" -ForegroundColor Gray
     Write-Host "   (Tip: turn ON 'Pre-approved', keep 'Ephemeral' OFF. Press Enter to skip for local-only.)" -ForegroundColor Gray
     $tsKey = Read-Host "   Paste TS_AUTHKEY (tskey-auth-...) or press Enter to skip"
@@ -188,7 +188,6 @@ if (-not (Test-Path ".env")) {
     Write-Host "[ok] Saved .env (all WhatsApp data stored at: $winPath)" -ForegroundColor Green
 } else {
     Write-Host "[ok] Using existing .env configuration." -ForegroundColor Green
-    # Make sure storage subdirectories exist even if user edited .env manually
     $existingEnv = Get-Content ".env" -Raw
     if ($existingEnv -match "(?m)^VAULT_DATA_DIR=(.+)$") {
         $winPath = $Matches[1].Trim().Trim('"') -replace "/", "\"
@@ -198,20 +197,14 @@ if (-not (Test-Path ".env")) {
     }
 }
 
-# 5. Pull prebuilt images if accessible; otherwise build from bundled source cleanly
-Write-Host "`n[i] Starting WhatsApp Vault containers (first run downloads Docker images + EmbeddingGemma 2 & Gemma 3)..." -ForegroundColor Cyan
-$started = $false
+# 5. Pull images with LIVE progress bars (Ollama + Postgres are ~4 GB on first install!)
+Write-Host "`n[i] Downloading Docker images (first run pulls ~4 GB for Ollama + Postgres; progress shown below)..." -ForegroundColor Cyan
+& docker compose @composeFiles pull --ignore-pull-failures
 
-$pullArgs = @("compose") + $composeFiles + @("pull", "--ignore-pull-failures")
-$null = Invoke-Quiet -FilePath "docker" -ArgumentList $pullArgs
-
-$upNoBuildArgs = @("compose") + $composeFiles + @("up", "-d", "--no-build")
-if (Invoke-Quiet -FilePath "docker" -ArgumentList $upNoBuildArgs) {
-    $started = $true
-}
-
-if (-not $started) {
-    Write-Host "[i] Building containers from bundled source (first time takes ~1-2 minutes)..." -ForegroundColor Cyan
+Write-Host "`n[i] Starting WhatsApp Vault containers..." -ForegroundColor Cyan
+& docker compose @composeFiles up -d --no-build
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "`n[i] Prebuilt app images not available locally - building from bundled source (~1-2 min)..." -ForegroundColor Yellow
     & docker compose @composeFiles up -d --build
     if ($LASTEXITCODE -ne 0) {
         Write-Host "`n[ERROR] Docker Compose failed to start (exit code $LASTEXITCODE)." -ForegroundColor Red
@@ -246,7 +239,7 @@ if ($envNow -match "(?m)^COMPOSE_PROFILES=.*tailscale") {
         $envNow = $envNow -replace "(?m)^TAILSCALE_BASE_URL=.*$", "TAILSCALE_BASE_URL=$tsUrl"
         Set-Content -Path ".env" -Value $envNow -NoNewline
         Write-Host "[ok] Private Tailscale HTTPS URL ready: $tsUrl" -ForegroundColor Green
-        & docker compose @composeFiles up -d vault-api wa-bridge 1>$null 2>$null
+        & docker compose @composeFiles up -d vault-api wa-bridge
     } else {
         Write-Host "[!] Tailscale is still connecting. Check 'docker logs wa-vault-tailscale' and set TAILSCALE_BASE_URL in .env." -ForegroundColor Yellow
     }
@@ -285,11 +278,11 @@ Write-Host "  Local Web UI:  http://localhost:8080"
 if ($tsUrl) {
     Write-Host "  Phone URL:     $tsUrl  (open on phone with Tailscale on)" -ForegroundColor Cyan
 }
-Write-Host "  AI Models:     Pulling in background (docker logs -f wa-vault-ollama-init)"
+Write-Host "  AI Models:     Downloading in background (check: docker logs -f wa-vault-ollama-init)"
 if (-not $uiReady) {
-    Write-Host "  Note:          Web UI is still finishing startup — refresh in a few seconds if needed." -ForegroundColor Yellow
+    Write-Host "  Note:          Web UI is still finishing startup - refresh in a few seconds if needed." -ForegroundColor Yellow
 }
-Write-Host "`nOpening http://localhost:8080 now — scan the QR code in WhatsApp -> Linked Devices!"
+Write-Host "`nOpening http://localhost:8080 now - scan the QR code in WhatsApp -> Linked Devices!"
 Write-Host "Once linked, message yourself '!help' inside WhatsApp to search your archive.`n"
 
 Start-Process "http://localhost:8080"
