@@ -1,0 +1,9 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+psycopg[binary,pool]==3.2.3
+httpx==0.28.1
+pydantic==2.10.4
+pydantic-settings==2.7.0
+segno==1.6.1
+# Optional: uncomment if you set ENABLE_WHISPER=true
+# faster-whisper==1.1.0

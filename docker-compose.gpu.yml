@@ -1,0 +1,11 @@
+# Optional NVIDIA GPU override for Windows (Docker Desktop + WSL2) and Linux.
+# Automatically enabled by install.bat / scripts/setup.ps1 when nvidia-smi is detected.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

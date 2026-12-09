@@ -1,0 +1,151 @@
+name: Release & Build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  test-python:
+    name: Python Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile & run tests
+        run: |
+          python -m py_compile server/app/*.py scripts/import_history.py server/tests/test_vault.py
+          python -m unittest discover -s server/tests -v
+
+  build-binaries:
+    name: Compile Bridge Binaries & Windows Bundle
+    runs-on: ubuntu-latest
+    needs: [test-python]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Cross-compile wa-bridge (Windows, macOS, Linux)
+        working-directory: bridge
+        run: |
+          mkdir -p ../dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-windows-amd64.exe .
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-macos-arm64 .
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-linux-amd64 .
+          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-linux-arm64 .
+
+      - name: Package ready-to-install Windows & Cross-Platform ZIP
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          STAGE="dist/whatsapp-vault-${TAG_NAME}"
+          mkdir -p "${STAGE}"
+          cp -r install.bat import.bat stop.bat docker-compose.yml docker-compose.gpu.yml .env.example README.md db scripts tailscale server bridge "${STAGE}/"
+          cp dist/wa-bridge-windows-amd64.exe "${STAGE}/wa-bridge-windows-amd64.exe"
+          (cd dist && zip -r "whatsapp-vault-${TAG_NAME}-windows.zip" "whatsapp-vault-${TAG_NAME}")
+          rm -rf "${STAGE}"
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/*
+
+  build-docker:
+    name: Build & Push Docker Images (GHCR)
+    runs-on: ubuntu-latest
+    needs: [test-python]
+    strategy:
+      matrix:
+        include:
+          - name: whatsapp-vault-api
+            context: ./server
+          - name: whatsapp-vault-bridge
+            context: ./bridge
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.name }}
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          OWNER_LOWER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER_LOWER}/${{ matrix.name }}"
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --tag "${IMAGE}:${TAG_NAME}" \
+            --tag "${IMAGE}:latest" \
+            --push \
+            "${{ matrix.context }}"
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-binaries, build-docker]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          cat <<EOF > release-notes.md
+          ## WhatsApp Vault ${TAG_NAME}
+
+          100% Dockerized local, AI-searchable WhatsApp backup (PostgreSQL \`pgvector\` + Ollama \`embeddinggemma-2\` + Tailscale Serve + in-WhatsApp recall bot + mobile PWA).
+
+          ### Windows Quick Install (2 Minutes)
+          1. Install and start **[Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/)**.
+          2. Download **\`whatsapp-vault-${TAG_NAME}-windows.zip\`** below and extract it anywhere (e.g. \`C:\whatsapp-vault\`).
+          3. Double-click **\`install.bat\`**.
+             - Choose where messages & media are stored (e.g. \`D:\WhatsAppVault\`).
+             - Optionally paste a Tailscale Auth Key for private phone HTTPS access.
+          4. Your browser opens \`http://localhost:8080\` with a scannable WhatsApp QR code. Scan it in **WhatsApp → Settings → Linked Devices**.
+          5. Send \`!help\` in **Message Yourself** on your phone.
+
+          ### Included Assets
+          - \`whatsapp-vault-${TAG_NAME}-windows.zip\` — Complete Windows installer bundle (\`install.bat\`, \`import.bat\`, \`stop.bat\`, Compose files, scripts, and compiled \`wa-bridge-windows-amd64.exe\`)
+          - Standalone \`wa-bridge\` binaries for Windows (amd64), macOS (arm64), and Linux (amd64/arm64)
+          - Multi-arch Docker images published to GHCR:
+            - \`ghcr.io/danny-dasilva/whatsapp-vault-api:${TAG_NAME}\`
+            - \`ghcr.io/danny-dasilva/whatsapp-vault-bridge:${TAG_NAME}\`
+          - \`SHA256SUMS.txt\`
+          EOF
+
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release edit "${TAG_NAME}" --title "WhatsApp Vault ${TAG_NAME}" --notes-file release-notes.md
+            gh release upload "${TAG_NAME}" dist/* --clobber
+          else
+            gh release create "${TAG_NAME}" dist/* \
+              --title "WhatsApp Vault ${TAG_NAME}" \
+              --notes-file release-notes.md
+          fi

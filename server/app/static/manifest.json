@@ -1,0 +1,9 @@
+{
+  "name": "WhatsApp Vault",
+  "short_name": "WA Vault",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b141a",
+  "theme_color": "#00a884",
+  "description": "Local AI-searchable WhatsApp archive over Tailscale"
+}

@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#00a884" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <title>WhatsApp Vault</title>
+  <style>
+    :root {
+      --bg: #0b141a;
+      --panel: #111b21;
+      --panel-hover: #202c33;
+      --border: #222e35;
+      --accent: #00a884;
+      --text: #e9edef;
+      --muted: #8696a0;
+      --bubble-me: #005c4b;
+      --bubble-them: #202c33;
+      --highlight: #3b4a54;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-weight: 700;
+      color: var(--accent);
+      font-size: 16px;
+      white-space: nowrap;
+    }
+    .stats-pill {
+      font-size: 12px;
+      color: var(--muted);
+      margin-left: auto;
+    }
+    .ai-bar {
+      display: flex;
+      gap: 8px;
+      flex: 1;
+      min-width: 240px;
+    }
+    .ai-bar input {
+      flex: 1;
+      background: var(--panel-hover);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      color: var(--text);
+      padding: 8px 14px;
+      font-size: 14px;
+      outline: none;
+    }
+    .ai-bar input:focus { border-color: var(--accent); }
+    button {
+      background: var(--accent);
+      color: #0b141a;
+      border: none;
+      border-radius: 18px;
+      padding: 8px 14px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: var(--panel-hover);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .layout {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+    }
+    .sidebar {
+      width: 320px;
+      max-width: 100%;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .sidebar-filter {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .sidebar-filter input {
+      width: 100%;
+      background: var(--panel-hover);
+      border: none;
+      border-radius: 8px;
+      padding: 8px 12px;
+      color: var(--text);
+      font-size: 13px;
+    }
+    .chat-list {
+      flex: 1;
+      overflow-y: auto;
+    }
+    .chat-item {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .chat-item:hover, .chat-item.active { background: var(--panel-hover); }
+    .chat-title { font-weight: 600; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
+    .chat-meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+    }
+    .thread-header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .back-btn { display: none; }
+    .thread-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .msg {
+      max-width: 82%;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: var(--bubble-them);
+      align-self: flex-start;
+      line-height: 1.4;
+      font-size: 14px;
+      word-break: break-word;
+    }
+    .msg.me {
+      background: var(--bubble-me);
+      align-self: flex-end;
+    }
+    .msg.highlighted {
+      outline: 2px solid var(--accent);
+      background: var(--highlight);
+    }
+    .msg-sender { font-size: 12px; font-weight: 600; color: #53bdeb; margin-bottom: 2px; }
+    .msg-time { font-size: 11px; color: var(--muted); margin-top: 4px; text-align: right; }
+    .msg-media { margin: 6px 0; }
+    .msg-media img { max-width: 100%; max-height: 360px; border-radius: 8px; display: block; cursor: pointer; }
+    .msg-media video { max-width: 100%; max-height: 360px; border-radius: 8px; display: block; }
+    .msg-media audio { width: 100%; max-width: 300px; }
+    .msg-transcript {
+      margin-top: 6px;
+      padding: 6px 8px;
+      background: rgba(0,0,0,0.22);
+      border-left: 3px solid var(--accent);
+      font-size: 12px;
+      color: #d1d7db;
+    }
+    .deleted-tag {
+      font-size: 11px;
+      color: #f15c6d;
+      margin-left: 6px;
+    }
+    .search-drawer {
+      background: #0f1a20;
+      border-bottom: 1px solid var(--border);
+      padding: 12px 14px;
+      max-height: 55vh;
+      overflow-y: auto;
+      display: none;
+    }
+    .search-drawer.open { display: block; }
+    .ai-answer {
+      background: var(--panel-hover);
+      border-left: 3px solid var(--accent);
+      padding: 10px 12px;
+      border-radius: 6px;
+      margin-bottom: 10px;
+      white-space: pre-wrap;
+      font-size: 14px;
+    }
+    .hit-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 8px;
+      cursor: pointer;
+    }
+    .hit-card:hover { border-color: var(--accent); }
+    .hit-meta { font-size: 12px; color: var(--accent); font-weight: 600; margin-bottom: 4px; }
+    .hit-snippet { font-size: 13px; color: var(--text); white-space: pre-wrap; }
+    .empty-state {
+      margin: auto;
+      color: var(--muted);
+      text-align: center;
+      padding: 24px;
+      max-width: 420px;
+      line-height: 1.5;
+    }
+    .qr-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(11, 20, 26, 0.88);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 16px;
+    }
+    .qr-modal.open { display: flex; }
+    .qr-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+      max-width: 380px;
+      width: 100%;
+      text-align: center;
+    }
+    .qr-card h2 { font-size: 18px; color: var(--accent); margin-bottom: 8px; }
+    .qr-card p { font-size: 13px; color: var(--muted); line-height: 1.5; margin-bottom: 16px; }
+    .qr-frame {
+      background: #ffffff;
+      border-radius: 10px;
+      padding: 12px;
+      display: inline-block;
+      margin-bottom: 14px;
+    }
+    .qr-frame img { display: block; width: 240px; height: 240px; }
+    @media (max-width: 760px) {
+      .sidebar { width: 100%; }
+      .layout.viewing-chat .sidebar { display: none; }
+      .layout:not(.viewing-chat) .main { display: none; }
+      .back-btn { display: inline-block; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">WhatsApp Vault</div>
+    <form class="ai-bar" id="aiForm">
+      <input id="aiQuery" type="search" placeholder="AI search chats, photos, voice notes (EmbeddingGemma 2)..." />
+      <button type="submit">Ask AI</button>
+    </form>
+    <div class="stats-pill" id="statsPill">Loading...</div>
+  </header>
+
+  <section class="search-drawer" id="searchDrawer">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <strong style="font-size:13px; color:var(--accent);">AI Search Results</strong>
+      <button class="secondary" id="closeSearch" type="button">Close</button>
+    </div>
+    <div id="searchContent"></div>
+  </section>
+
+  <div class="layout" id="layout">
+    <aside class="sidebar">
+      <div class="sidebar-filter">
+        <input id="chatFilter" type="search" placeholder="Filter chats..." />
+      </div>
+      <div class="chat-list" id="chatList"></div>
+    </aside>
+
+    <main class="main">
+      <div class="thread-header">
+        <button class="secondary back-btn" id="backBtn" type="button">← Chats</button>
+        <div id="threadTitle" style="font-weight:600;">Select a chat</div>
+        <button class="secondary" id="loadOlderBtn" type="button" style="margin-left:auto; display:none;">Load older</button>
+      </div>
+      <div class="thread-body" id="threadBody">
+        <div class="empty-state">
+          All messages and media live on your Windows/Mac server.<br />
+          Browse chats on the left or run a local AI search above—zero phone storage used.
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div class="qr-modal" id="qrModal">
+    <div class="qr-card">
+      <h2>Link WhatsApp to Vault</h2>
+      <p>On your phone, open <strong>WhatsApp → Settings → Linked Devices → Link a Device</strong> and scan this code.</p>
+      <div class="qr-frame">
+        <img id="qrImg" alt="WhatsApp QR Code" />
+      </div>
+      <div style="font-size:12px; color:var(--muted); margin-bottom:12px;" id="qrStatusText">Waiting for scan...</div>
+      <button class="secondary" id="dismissQrBtn" type="button">Hide for now</button>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
