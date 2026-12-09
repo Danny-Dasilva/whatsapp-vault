@@ -206,9 +206,15 @@ Write-Host "`n[i] Starting WhatsApp Vault containers..." -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) {
     Write-Host "`n[i] Prebuilt app images not available locally - building from bundled source (~1-2 min)..." -ForegroundColor Yellow
     & docker compose @composeFiles up -d --build
+    if ($LASTEXITCODE -ne 0 -and $composeFiles.Count -gt 2) {
+        Write-Host "`n[!] NVIDIA GPU passthrough failed in Docker - retrying in CPU mode..." -ForegroundColor Yellow
+        $composeFiles = @("-f", "docker-compose.yml")
+        & docker compose @composeFiles up -d --build
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-Host "`n[ERROR] Docker Compose failed to start (exit code $LASTEXITCODE)." -ForegroundColor Red
-        Write-Host "Make sure Docker Desktop has internet access and enough disk space, then double-click install.bat again." -ForegroundColor Yellow
+        Write-Host "Container status:" -ForegroundColor Yellow
+        & docker compose @composeFiles ps -a
         exit 1
     }
 }

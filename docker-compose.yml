@@ -1,7 +1,12 @@
 # ==============================================================================
-# WhatsApp Vault (Option C) — 100% Dockerized Stack
-# Only Docker Desktop is required on Windows (PostgreSQL, Ollama, Tailscale,
-# Go whatsmeow bridge, Python AI search + PWA, and history importer are all containerized).
+# WhatsApp Vault - 100% Dockerized Stack (Windows / macOS / Linux)
+#
+# Storage layout:
+#   - WhatsApp media & imports: host folder (${VAULT_DATA_DIR}/media & /import)
+#     so you can browse photos/videos/audio directly in Windows Explorer.
+#   - PostgreSQL, Ollama models, Tailscale state, QR state: Docker named volumes
+#     (native WSL2 ext4 on Windows - avoids NTFS chmod 0700 & locking failures
+#      and makes Postgres + Ollama 5-10x faster).
 # ==============================================================================
 
 services:
@@ -15,7 +20,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
       POSTGRES_DB: ${POSTGRES_DB:-whatsapp_vault}
     volumes:
-      - ${VAULT_DATA_DIR:-./data}/postgres:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
@@ -26,7 +31,7 @@ services:
       retries: 20
 
   # 2. Containerized Ollama (EmbeddingGemma 2 + Qwen3.5 4B local answers)
-  #    On Windows with an NVIDIA GPU, install.bat automatically layers docker-compose.gpu.yml
+  #    On Windows with an NVIDIA GPU, setup.ps1 automatically layers docker-compose.gpu.yml
   ollama:
     image: ollama/ollama:latest
     container_name: wa-vault-ollama
@@ -34,7 +39,7 @@ services:
     environment:
       OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
     volumes:
-      - ${VAULT_DATA_DIR:-./data}/ollama:/root/.ollama
+      - ollama_models:/root/.ollama
     ports:
       - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
     healthcheck:
@@ -43,7 +48,7 @@ services:
       timeout: 5s
       retries: 20
 
-  # 3. One-shot model bootstrapper (automatically pulls embeddinggemma-2 + qwen3.5:4b)
+  # 3. One-shot model bootstrapper (pulls embeddinggemma-2 + qwen3.5:4b in background)
   ollama-init:
     image: ollama/ollama:latest
     container_name: wa-vault-ollama-init
@@ -82,7 +87,7 @@ services:
     restart: unless-stopped
     depends_on:
       vault-api:
-        condition: service_healthy
+        condition: service_started
     environment:
       TS_AUTHKEY: ${TS_AUTHKEY:-}
       TS_STATE_DIR: /var/lib/tailscale
@@ -90,10 +95,11 @@ services:
       TS_USERSPACE: "true"
       TS_EXTRA_ARGS: ${TS_EXTRA_ARGS:-}
     volumes:
-      - ${VAULT_DATA_DIR:-./data}/tailscale:/var/lib/tailscale
+      - tailscale_state:/var/lib/tailscale
       - ./tailscale/serve.json:/config/serve.json:ro
 
   # 5. Python FastAPI AI Search + EmbeddingGemma 2 Indexer + Mobile PWA + QR UI
+  #    Starts immediately once Postgres is ready (does not block on Ollama model downloads)
   vault-api:
     image: ghcr.io/danny-dasilva/whatsapp-vault-api:${VAULT_VERSION:-latest}
     build:
@@ -103,8 +109,6 @@ services:
     restart: unless-stopped
     depends_on:
       postgres:
-        condition: service_healthy
-      ollama:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-vault}:${POSTGRES_PASSWORD:-change_me_strong_password}@postgres:5432/${POSTGRES_DB:-whatsapp_vault}
@@ -124,17 +128,16 @@ services:
       CHUNK_GAP_MINUTES: ${CHUNK_GAP_MINUTES:-20}
     volumes:
       - ${VAULT_DATA_DIR:-./data}/media:/data/media
-      - ${VAULT_DATA_DIR:-./data}/qr:/data/qr:ro
+      - qr_state:/data/qr:ro
     ports:
-      # Localhost access on Windows/Mac; phone reaches it over Tailscale HTTPS
       - "127.0.0.1:${VAULT_HTTP_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health')"]
-      interval: 15s
+      interval: 10s
       timeout: 5s
       retries: 10
 
-  # 6. Go WhatsApp Bridge (whatsmeow live archiver + in-WhatsApp Option C bot)
+  # 6. Go WhatsApp Bridge (whatsmeow live archiver + in-WhatsApp recall bot)
   wa-bridge:
     image: ghcr.io/danny-dasilva/whatsapp-vault-bridge:${VAULT_VERSION:-latest}
     build:
@@ -146,7 +149,7 @@ services:
       postgres:
         condition: service_healthy
       vault-api:
-        condition: service_healthy
+        condition: service_started
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-vault}:${POSTGRES_PASSWORD:-change_me_strong_password}@postgres:5432/${POSTGRES_DB:-whatsapp_vault}?sslmode=disable
       VAULT_API_URL: http://vault-api:8080
@@ -159,11 +162,11 @@ services:
       REQUEST_FULL_SYNC: ${REQUEST_FULL_SYNC:-true}
     volumes:
       - ${VAULT_DATA_DIR:-./data}/media:/data/media
-      - ${VAULT_DATA_DIR:-./data}/qr:/data/qr
+      - qr_state:/data/qr
 
   # 7. Containerized History Importer (no host Python needed on Windows!)
-  #    Drop WhatsApp-Chat-Exporter output into <VAULT_DATA_DIR>/import and run import.bat
   importer:
+    image: ghcr.io/danny-dasilva/whatsapp-vault-api:${VAULT_VERSION:-latest}
     build:
       context: ./server
       dockerfile: Dockerfile
@@ -180,3 +183,9 @@ services:
       - ${VAULT_DATA_DIR:-./data}/media:/data/media
     entrypoint: ["python", "/app/import_history.py", "--json", "/import", "--media-src", "/import", "--media-dst", "/data/media"]
     restart: "no"
+
+volumes:
+  pgdata:
+  ollama_models:
+  tailscale_state:
+  qr_state:
