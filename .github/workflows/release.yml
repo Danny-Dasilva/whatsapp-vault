@@ -39,6 +39,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
+          cache-dependency-path: bridge/go.sum
 
       - name: Cross-compile wa-bridge (Windows, macOS, Linux)
         working-directory: bridge
@@ -151,11 +152,12 @@ jobs:
           - `SHA256SUMS.txt`
           EOF
 
-          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
-            gh release edit "${TAG_NAME}" --title "WhatsApp Vault ${TAG_NAME}" --notes-file release-notes.md
-            gh release upload "${TAG_NAME}" dist/* --clobber
+          if gh release view "${TAG_NAME}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release edit "${TAG_NAME}" --repo "${{ github.repository }}" --title "WhatsApp Vault ${TAG_NAME}" --notes-file release-notes.md
+            gh release upload "${TAG_NAME}" dist/* --repo "${{ github.repository }}" --clobber
           else
             gh release create "${TAG_NAME}" dist/* \
+              --repo "${{ github.repository }}" \
               --title "WhatsApp Vault ${TAG_NAME}" \
               --notes-file release-notes.md
           fi
