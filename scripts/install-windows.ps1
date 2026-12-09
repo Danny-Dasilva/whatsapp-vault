@@ -1,10 +1,14 @@
 ﻿# ==============================================================================
-# WhatsApp Vault — One-Line Windows Installer
+# WhatsApp Vault — One-Line Windows Installer (Windows 10/11, PowerShell 5.1+)
 # Paste into Windows PowerShell:
 #   irm https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest/download/install-windows.ps1 | iex
 # ==============================================================================
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+} catch {}
 
 $repo = "Danny-Dasilva/whatsapp-vault"
 $zipUrl = "https://github.com/$repo/releases/latest/download/whatsapp-vault-windows.zip"
