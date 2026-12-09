@@ -20,8 +20,15 @@ Install and start **[Docker Desktop for Windows](https://www.docker.com/products
 
 *(Optional for remote phone access: create a Tailscale Auth Key at [login.tailscale.com/admin/settings/keys](https://login.tailscale.com/admin/settings/keys) with **Pre-approved** enabled and **Ephemeral** disabled.)*
 
-### Steps
-1. Download **`whatsapp-vault-v*-windows.zip`** from the **[Releases page](https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest)** and extract it (e.g., `C:\whatsapp-vault`).
+### One-Line PowerShell Install (Fastest)
+Open PowerShell on Windows and run:
+
+```powershell
+irm https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest/download/install-windows.ps1 | iex
+```
+
+### Or Download & Double-Click
+1. Download **`whatsapp-vault-windows.zip`** from the **[Releases page](https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest)** and extract it (e.g., `C:\whatsapp-vault`).
 2. Double-click **`install.bat`** and answer two prompts:
    - **Storage folder** (e.g., `D:\WhatsAppVault` — stores the database, media, AI models, and Tailscale state)
    - **Tailscale Auth Key** (optional; press Enter to run locally first)

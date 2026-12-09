@@ -49,15 +49,16 @@ jobs:
           CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-linux-amd64 .
           CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../dist/wa-bridge-linux-arm64 .
 
-      - name: Package ready-to-install Windows & Cross-Platform ZIP
+      - name: Package ready-to-install Windows ZIP & PowerShell Installer
         env:
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
-          STAGE="dist/whatsapp-vault-${TAG_NAME}"
+          STAGE="dist/whatsapp-vault"
           mkdir -p "${STAGE}"
           cp -r install.bat import.bat stop.bat docker-compose.yml docker-compose.gpu.yml .env.example README.md db scripts tailscale server bridge "${STAGE}/"
           cp dist/wa-bridge-windows-amd64.exe "${STAGE}/wa-bridge-windows-amd64.exe"
-          (cd dist && zip -r "whatsapp-vault-${TAG_NAME}-windows.zip" "whatsapp-vault-${TAG_NAME}")
+          (cd dist && zip -r "whatsapp-vault-windows.zip" "whatsapp-vault")
+          cp scripts/install-windows.ps1 dist/install-windows.ps1
           rm -rf "${STAGE}"
           (cd dist && sha256sum * > SHA256SUMS.txt)
           ls -lh dist/
@@ -118,27 +119,36 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
-          cat <<EOF > release-notes.md
-          ## WhatsApp Vault ${TAG_NAME}
+          cat <<'EOF' | sed "s|__TAG__|${TAG_NAME}|g" > release-notes.md
+          ## WhatsApp Vault __TAG__
 
-          100% Dockerized local, AI-searchable WhatsApp backup (PostgreSQL \`pgvector\` + Ollama \`embeddinggemma-2\` + Tailscale Serve + in-WhatsApp recall bot + mobile PWA).
+          100% Dockerized local, AI-searchable WhatsApp backup (PostgreSQL `pgvector` + Ollama `embeddinggemma-2` + Tailscale Serve + in-WhatsApp recall bot + mobile PWA).
 
-          ### Windows Quick Install (2 Minutes)
+          ### Windows Quick Install (2 Ways)
+
+          **Option 1 — One-Line PowerShell Install (Fastest)**
+          Install & start **[Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/)**, then paste into PowerShell:
+          ```powershell
+          irm https://github.com/Danny-Dasilva/whatsapp-vault/releases/latest/download/install-windows.ps1 | iex
+          ```
+
+          **Option 2 — Download ZIP & Double-Click**
           1. Install and start **[Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/)**.
-          2. Download **\`whatsapp-vault-${TAG_NAME}-windows.zip\`** below and extract it anywhere (e.g. \`C:\whatsapp-vault\`).
-          3. Double-click **\`install.bat\`**.
-             - Choose where messages & media are stored (e.g. \`D:\WhatsAppVault\`).
+          2. Download **`whatsapp-vault-windows.zip`** below and extract it anywhere (e.g. `C:\whatsapp-vault`).
+          3. Double-click **`install.bat`**.
+             - Choose where messages & media are stored (e.g. `D:\WhatsAppVault`).
              - Optionally paste a Tailscale Auth Key for private phone HTTPS access.
-          4. Your browser opens \`http://localhost:8080\` with a scannable WhatsApp QR code. Scan it in **WhatsApp → Settings → Linked Devices**.
-          5. Send \`!help\` in **Message Yourself** on your phone.
+          4. Your browser opens `http://localhost:8080` with a scannable WhatsApp QR code. Scan it in **WhatsApp → Settings → Linked Devices**.
+          5. Send `!help` in **Message Yourself** on your phone.
 
           ### Included Assets
-          - \`whatsapp-vault-${TAG_NAME}-windows.zip\` — Complete Windows installer bundle (\`install.bat\`, \`import.bat\`, \`stop.bat\`, Compose files, scripts, and compiled \`wa-bridge-windows-amd64.exe\`)
-          - Standalone \`wa-bridge\` binaries for Windows (amd64), macOS (arm64), and Linux (amd64/arm64)
+          - `whatsapp-vault-windows.zip` — Complete Windows bundle (unzip & double-click `install.bat`; includes `import.bat`, `stop.bat`, Docker Compose files, scripts, and compiled `wa-bridge-windows-amd64.exe`)
+          - `install-windows.ps1` — One-line Windows PowerShell installer
+          - Standalone `wa-bridge` binaries for Windows (amd64), macOS (arm64), and Linux (amd64/arm64)
           - Multi-arch Docker images published to GHCR:
-            - \`ghcr.io/danny-dasilva/whatsapp-vault-api:${TAG_NAME}\`
-            - \`ghcr.io/danny-dasilva/whatsapp-vault-bridge:${TAG_NAME}\`
-          - \`SHA256SUMS.txt\`
+            - `ghcr.io/danny-dasilva/whatsapp-vault-api:__TAG__`
+            - `ghcr.io/danny-dasilva/whatsapp-vault-bridge:__TAG__`
+          - `SHA256SUMS.txt`
           EOF
 
           if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
